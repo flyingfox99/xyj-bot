@@ -61,27 +61,55 @@ function XYJ.reload()
   dofile(ROOT .. "/init.lua")
 end
 
--- 加载核心基座
-XYJ.events = XYJ.load("core/events.lua")
-XYJ.FSM    = XYJ.load("core/fsm.lua")
-
 -- 加载核心基座与 Phase 1 模块
 XYJ.events   = XYJ.load("core/events.lua")
 XYJ.FSM      = XYJ.load("core/fsm.lua")
 XYJ.sender   = XYJ.load("core/sender.lua")
+XYJ.help     = XYJ.load("core/help.lua")
 XYJ.status   = XYJ.load("core/status.lua")
 XYJ.skills   = XYJ.load("core/skills.lua")
 XYJ.recovery = XYJ.load("core/recovery.lua")
 
+-- 全局急停：清空发包队列、停恢复、广播停机事件
+function XYJ.stop_all(reason)
+  if XYJ.sender   then XYJ.sender.clear() end
+  if XYJ.recovery then XYJ.recovery.stop() end
+  if XYJ.events   then XYJ.events.emit("bot:stop", reason or "manual") end
+  XYJ.log("WARN", "已触发全局急停，控制权已交还人工 (" .. tostring(reason or "manual") .. ")")
+end
+
 -- 注册控制别名
 XYJ.reg_alias(tempAlias("^#reload$", function() XYJ.reload() end))
+XYJ.reg_alias(tempAlias("^#stop$",   function() XYJ.stop_all("用户手动急停") end))
 XYJ.reg_alias(tempAlias("^#sync$", function()
   XYJ.log("INFO", "正在同步角色档案 (score / skills / enable / hp)...")
   XYJ.sender.send_batch({ "score", "skills", "enable", "hp" })
 end))
-XYJ.reg_alias(tempAlias("^#stat$", function() XYJ.status.summary() end))
-XYJ.reg_alias(tempAlias("^#moves$", function() XYJ.skills.dump_available() end))
-XYJ.reg_alias(tempAlias("^#rec$", function() XYJ.recovery.start() end))
+XYJ.reg_alias(tempAlias("^#stat$",     function() XYJ.status.summary() end))
+XYJ.reg_alias(tempAlias("^#moves$",    function() XYJ.skills.dump_available() end))
+XYJ.reg_alias(tempAlias("^#rec$",      function() XYJ.recovery.start() end))
 XYJ.reg_alias(tempAlias("^#rec stop$", function() XYJ.recovery.stop() end))
 
-XYJ.log("OK", "XYJ Bot v0.2.0 (Phase 1) 加载完成 | 指令: #reload #sync #stat #moves #rec")
+-- 注册当前与规划指令说明
+XYJ.help.register("core",   "#help [分类]",   "查看指令帮助（分类: core/assist/nav/combat/task）", true)
+XYJ.help.register("core",   "#reload",        "热重载全部外置 Lua 脚本（不掉线）", true)
+XYJ.help.register("core",   "#stop",          "全局急停：清空队列并中止所有自动动作", true)
+XYJ.help.register("core",   "#sync",          "同步角色门派、技能、激发与气血状态", true)
+XYJ.help.register("core",   "#stat",          "显示角色实时状态卡片", true)
+XYJ.help.register("core",   "#moves",         "按当前门派+激发筛选可用法术与绝招", true)
+
+XYJ.help.register("assist", "#rec",           "一键自动疗伤/回血/打坐/冥思至满状态", true)
+XYJ.help.register("assist", "#rec stop",      "手动停止自动恢复", true)
+
+XYJ.help.register("nav",    "#fly <地名>",    "校验状态并飞行到指定枢纽", false)
+XYJ.help.register("nav",    "#back",          "安全返回长安客栈/安全区复位", false)
+
+XYJ.help.register("combat", "#fight [目标]",  "按可用招式表半自动辅助施法/出招", false)
+
+XYJ.help.register("task",   "#baihua [loop]", "蓬莱百花谷吃花（默认单次，加 loop 循环）", false)
+XYJ.help.register("task",   "#ytg [loop]",    "袁天罡灭妖任务（单次/循环）", false)
+XYJ.help.register("task",   "#lijing [loop]", "李靖任务（单次/循环）", false)
+XYJ.help.register("task",   "#mp [loop]",     "门派任务（单次/循环）", false)
+XYJ.help.register("task",   "#rulai [loop]",  "如来任务（单次/循环）", false)
+
+XYJ.log("OK", "XYJ Bot v0.2.1 加载完成 | 输入 #help 查看全部指令")
