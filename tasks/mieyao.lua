@@ -249,17 +249,23 @@ start_search = function()
 end
 
 engage_target = function()
-  if not is_active() or not Mieyao.target then return end
-  if Mieyao.state == "FIGHT" then return end
-  clear_timers()
-  XYJ.sender.clear()
-  if XYJ.walker then XYJ.walker.stop() end
+XYJ.combat.engage(t.id, { kill_mode = true, follow = true }, function(ok, reason)
+  if not is_active() or Mieyao.state ~= "FIGHT" then return end
+  if ok then
+    set_timer("post_kill_rec", 1.2, function()
+      if Mieyao.state == "FIGHT" then enter_recover() end
+    end)
+  else
+    XYJ.log("WARN", "[Mieyao] 战斗中止 (" .. tostring(reason) .. ")，已暂停交还人工")
+    XYJ.runner.release("战斗中止: " .. tostring(reason))
+  end
+end)
 
   Mieyao.state = "FIGHT"
   local t = Mieyao.target
   XYJ.log("OK", string.format("[Mieyao] 锁定目标 %s(%s)！转交战斗引擎开杀", t.name, t.id))
 
-  XYJ.combat.engage(t.id, { kill_mode = true }, function(ok, reason)
+  XYJ.combat.engage(t.id, { kill_mode = true, follow = true }, function(ok, reason)
     if not is_active() then return end
     if ok then
       -- 击杀后若奖励触发器未先接管，1.5s 后兜底进入恢复
@@ -425,9 +431,11 @@ XYJ.reg_trigger(tempRegexTrigger("^  .+\\(([A-Za-z0-9_ -]+)\\)", function()
   end
 end))
 
--- 8. 击杀结算奖励（同时匹配袁天罡与李靖）
-XYJ.reg_trigger(tempRegexTrigger("你得到了(.+)点武学经验和(.+)点潜能(?:、(.+)道行!|！)", function()
+-- 触发器 8（击杀结算奖励）改为：
+XYJ.reg_trigger(tempRegexTrigger("你得到了(.+)点武学经验和(.+)点潜能(?:、(.+)道行)?[!！]", function()
   if not is_active() then return end
+  Mieyao.state = "RECOVER"
+  if XYJ.combat and XYJ.combat.active then XYJ.combat.stop("任务已结算") end
   Mieyao.stats.killed = Mieyao.stats.killed + 1
   local dx_msg = (matches[4] and matches[4] ~= "") and ("，道行 +" .. matches[4]) or ""
   XYJ.log("OK", string.format("[Mieyao] 第 %d 轮灭妖完成！武学 +%s，潜能 +%s%s",

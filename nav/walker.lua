@@ -2,12 +2,24 @@
 local Walker = {
   last_exits = {},
   dark_warned = false,
-  job = nil, -- { steps = {...}, idx = 1, cb = fn, timer = id, retries = 0 }
+  job = nil, -- { steps = {...}, idx = 1, cb = fn, timer = id, retries = 0, door_tried = false }
 }
+
+local DIR_EXPAND = {
+  n = "north", s = "south", e = "east", w = "west",
+  u = "up", d = "down",
+  ne = "northeast", nw = "northwest", se = "southeast", sw = "southwest",
+  nu = "northup", nd = "northdown", su = "southup", sd = "southdown",
+  eu = "eastup", ed = "eastdown", wu = "westup", wd = "westdown",
+}
+
+local function expand_dir(step)
+  local s = step:lower():gsub("^%s+", ""):gsub("%s+$", "")
+  return DIR_EXPAND[s] or s
+end
 
 local function parse_exits(raw)
   local list = {}
-  -- 兼容顿号、空格与“和”分隔
   local cleaned = raw:gsub("和", "、"):gsub("。", "")
   for dir in cleaned:gmatch("[a-zA-Z]+") do
     table.insert(list, dir)
@@ -50,6 +62,7 @@ local function on_room_exits(exits)
   if j then
     j.idx = j.idx + 1
     j.retries = 0
+    j.door_tried = false
     send_next_step()
   end
   XYJ.events.emit("room:exits", exits)
@@ -71,7 +84,7 @@ function Walker.walk(steps, cb)
   end
 
   if Walker.job then finish_job(false, "被新路径覆盖") end
-  Walker.job = { steps = steps, idx = 1, cb = cb, timer = nil, retries = 0 }
+  Walker.job = { steps = steps, idx = 1, cb = cb, timer = nil, retries = 0, door_tried = false }
   send_next_step()
 end
 
@@ -95,6 +108,24 @@ XYJ.reg_trigger(tempRegexTrigger("^  天色太黑了，你看不清明显的出�
     XYJ.log("WARN", "[Walker] 夜间室外无照明！请随身携带火折子 (fire) 以便精准识别出口")
   end
   on_room_exits({})
+end))
+
+-- 遇到关门：自动 open <方向> 并重走当前步
+XYJ.reg_trigger(tempRegexTrigger("^你必须先把(.+)打开！$", function()
+  local j = Walker.job
+  if not j then return end
+  if j.door_tried then
+    finish_job(false, "尝试打开【" .. matches[2] .. "】后仍无法通过")
+    return
+  end
+  j.door_tried = true
+  local dir = expand_dir(j.steps[j.idx])
+  XYJ.log("INFO", string.format("[Walker] 遇到关闭的【%s】，自动执行 open %s", matches[2], dir))
+  if j.timer then killTimer(j.timer) end
+  XYJ.sender.send("open " .. dir)
+  j.timer = XYJ.reg_timer(tempTimer(0.7, function()
+    if Walker.job == j then send_next_step() end
+  end))
 end))
 
 -- 忙碌时短延迟重试（最多 3 次）
