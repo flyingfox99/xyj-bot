@@ -60,6 +60,20 @@ function XYJ.reload()
   XYJ.log("INFO", "正在热重载脚本...")
   dofile(ROOT .. "/init.lua")
 end
+local function handle_mieyao(profile, arg)
+  arg = arg and arg:gsub("^%s+", ""):gsub("%s+$", ""):lower() or ""
+  if arg == "stop" then
+    XYJ.mieyao.stop()
+  elseif arg == "cancel" then
+    XYJ.mieyao.cancel(profile)
+  elseif arg == "search" then
+    XYJ.mieyao.resume_search()
+  elseif arg == "loop" then
+    XYJ.mieyao.start(profile, "loop")
+  else
+    XYJ.mieyao.start(profile, "once")
+  end
+end
 
 -- 加载核心基座与 Phase 1 模块
 -- 加载核心基座、互斥锁与导航模块
@@ -74,6 +88,10 @@ XYJ.recovery = XYJ.load("core/recovery.lua")
 XYJ.walker   = XYJ.load("nav/walker.lua")
 XYJ.fly      = XYJ.load("nav/fly.lua")
 XYJ.baihua   = XYJ.load("tasks/baihua.lua")
+XYJ.combat   = XYJ.load("combat/engine.lua")
+XYJ.mieyao   = XYJ.load("tasks/mieyao.lua")
+XYJ.regions  = XYJ.load("nav/regions.lua")
+XYJ.ui       = XYJ.load("ui/panel.lua")
 
 -- 全局急停：清空发包队列、停恢复、广播停机事件
 function XYJ.stop_all(reason)
@@ -102,6 +120,17 @@ XYJ.reg_alias(tempAlias("^#baihua$",            function() XYJ.baihua.start("onc
 XYJ.reg_alias(tempAlias("^#baihua\\s+loop$",    function() XYJ.baihua.start("loop") end))
 XYJ.reg_alias(tempAlias("^#baihua\\s+go$",      function() XYJ.baihua.go() end))
 XYJ.reg_alias(tempAlias("^#baihua\\s+stop$",    function() XYJ.baihua.stop() end))
+XYJ.reg_alias(tempAlias("^#fight(?:\\s+(\\S+))?$", function()
+  local arg = matches[2]
+  if arg == "stop" then
+    XYJ.combat.stop("用户手动停止")
+  else
+    XYJ.combat.start(arg)
+  end
+end))
+XYJ.reg_alias(tempAlias("^#ytg(?:\\s+(\\S+))?$",    function() handle_mieyao("ytg", matches[2]) end))
+XYJ.reg_alias(tempAlias("^#lijing(?:\\s+(\\S+))?$", function() handle_mieyao("lijing", matches[2]) end))
+XYJ.reg_alias(tempAlias("^#ui$", function() XYJ.ui.toggle() end))
 
 -- 注册当前与规划指令说明
 XYJ.help.register("core",   "#help [分类]",   "查看指令帮助（分类: core/assist/nav/combat/task）", true)
@@ -119,13 +148,14 @@ XYJ.help.register("nav",  "#fly <地名>",  "校验状态并飞行到指定枢�
 XYJ.help.register("nav",  "#back",        "安全返回长安中心复位", true)
 XYJ.help.register("nav",  "#walk <路径>", "按分号路径步进移动（例: #walk n;n;e）", true)
 
-XYJ.help.register("combat", "#fight [目标]",  "按可用招式表半自动辅助施法/出招", false)
+XYJ.help.register("combat", "#fight [目标]",  "按可用招式表半自动辅助施法/出招", true)
 
 XYJ.help.register("task",   "#baihua go",     "自动飞蓬莱过红颜洞并跳入百花谷", true)
 XYJ.help.register("task",   "#baihua [loop]", "百花谷吃花（默认单次，加 loop 循环，#baihua stop 停）", true)
-XYJ.help.register("task",   "#ytg [loop]",    "袁天罡灭妖任务（单次/循环）", false)
-XYJ.help.register("task",   "#lijing [loop]", "李靖任务（单次/循环）", false)
+XYJ.help.register("task",   "#ytg [loop]",    "袁天罡灭妖任务（单次/循环）", true)
+XYJ.help.register("task",   "#lijing [loop]", "李靖任务（单次/循环）", true)
 XYJ.help.register("task",   "#mp [loop]",     "门派任务（单次/循环）", false)
 XYJ.help.register("task",   "#rulai [loop]",  "如来任务（单次/循环）", false)
+XYJ.help.register("core",   "#ui", "显示或隐藏右侧状态与任务信息面板", true)
 
 XYJ.log("OK", "XYJ Bot v0.2.1 加载完成 | 输入 #help 查看全部指令")
