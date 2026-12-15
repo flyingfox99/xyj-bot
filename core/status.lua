@@ -10,8 +10,38 @@ local Status = {
     exp = 0, daoxing_str = "", pot = 0, bellicosity = 0,
     family = "",
     updated_at = 0,
+    daoxing_years = 0,
   }
 }
+
+local CN_DIGIT = { ["零"]=0, ["一"]=1, ["二"]=2, ["两"]=2, ["三"]=3, ["四"]=4, ["五"]=5, ["六"]=6, ["七"]=7, ["八"]=8, ["九"]=9 }
+local CN_UNIT  = { ["十"]=10, ["百"]=100, ["千"]=1000 }
+
+local function parse_cn_section(s)
+  local total, cur = 0, 0
+  for ch in s:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+    if CN_DIGIT[ch] then
+      cur = CN_DIGIT[ch]
+    elseif CN_UNIT[ch] then
+      local u = CN_UNIT[ch]
+      if cur == 0 and u == 10 then cur = 1 end
+      total = total + cur * u
+      cur = 0
+    end
+  end
+  return total + cur
+end
+
+local function parse_daoxing_years(str)
+  if not str or str == "" or str:find("没有道行") then return 0 end
+  local y_part = str:match("^(.-)年")
+  if not y_part then return 0 end
+  local wan, rest = y_part:match("^(.-)万(.*)$")
+  if wan then
+    return parse_cn_section(wan) * 10000 + parse_cn_section(rest)
+  end
+  return parse_cn_section(y_part)
+end
 
 local function calc_max(eff, pct)
   if pct and pct > 0 then
@@ -71,6 +101,7 @@ XYJ.reg_trigger(tempRegexTrigger(
     d.water       = tonumber(matches[2]) or 0
     d.max_water   = tonumber(matches[3]) or 100
     d.daoxing_str = matches[4]:gsub("^%s+", ""):gsub("%s+$", "")
+    d.daoxing_years = parse_daoxing_years(d.daoxing_str)
   end
 ))
 
