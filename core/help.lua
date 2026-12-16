@@ -87,4 +87,11 @@ XYJ.reg_alias(tempAlias("^#help(?:\\s+(.*))?$", function()
   Help.show(matches[2])
 end))
 
+  cecho("\n<yellow>【执行位置与操作注意事项】<reset>\n")
+  cecho("  <cyan>1. 室外可飞：<reset>#ytg / #lijing / #baihua go / #kf / #rulai / #mp 需在室外非禁飞区启动（推荐先 fly changan）。\n")
+  cecho("  <cyan>2. 定点启动：<reset>#baihua 须在百花谷内执行；#walk / #patrol 须站在对应起点；#fight 须在目标房间；#rec 建议在安全区。\n")
+  cecho("  <cyan>3. 禁飞避坑：<reset>室内、洞穴、大殿、水下及特殊禁飞区（如女儿国 greenyard、迎客厅）无法起飞，需先走出室外。\n")
+  cecho("  <cyan>4. 指令分隔：<reset>#combo 与 #walk 统一用逗号 <green>,<reset> 分隔（勿用分号 ;，会被 Mudlet 提前拆成多条指令）。\n")
+  cecho("  <cyan>5. 任务互斥：<reset>所有任务受单任务锁保护；且服务端 #mp 与 #lijing 共用 mieyao 状态键，不可同时挂起。\n")
+
 return Help
