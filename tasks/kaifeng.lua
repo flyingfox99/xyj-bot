@@ -1,97 +1,39 @@
 -- ~/xyj-bot/tasks/kaifeng.lua
--- 开封府 5 类买物 Quest + 三心宫自动洗牌(ning/qing/jing) + 长安皇宫自动请赏
+-- 开封府全 8 槽 Quest（问讯/杀怪/送物/全服商店直购/NPC杀怪掉落 + 开封钱庄 + 三心宫洗牌 + 皇宫请赏）
 local Kaifeng = {
-  state        = "IDLE", -- IDLE / TO_NPC / ASKING / BUYING / DELIVERING / REWARD / BANK / CANCEL_DONATE / CANCEL_SIT / CANCEL_CLEAR
+  state        = "IDLE",
   loop_mode    = false,
   slot_idx     = 1,
-  current_item = nil,    -- { name = "...", shop = {...} }
-  current_walk = nil,    -- 记录当前进屋路径，用于安全退回室外起飞
+  plan         = nil,    -- 当前执行计划 { kind, npc, topic, item_name, item, shop_or_drop }
+  ask_buf      = "",     -- 拼接多行派发文本，防止换行拆断 NPC 与物品/话题
+  current_walk = nil,
   current_hub  = nil,
-  tried_slots  = {},     -- 本轮不可直购的槽位集合
-  sit_stage    = 0,      -- 1=ning, 2=qing, 3=jing
+  tried_slots  = {},
+  sit_stage    = 0,
   timers       = {},
   stats        = { done = 0, resets = 0 },
   cfg = {
-    donate_gold   = 8,   -- 捐 8 gold 将三宫打坐压到保底 2 秒
-    withdraw_gold = 50,  -- 身上没金子时去长安钱庄取款数额
-    retry_give_s  = 15,  -- 交任务过早(35~115s保护期)的重试间隔
+    donate_gold   = 8,
+    withdraw_gold = 50,
+    retry_wait_s  = 15,
   },
 }
 
--- 按长安/开封商店直购覆盖率从高到低排序
+-- 全 8 槽按完成成本与覆盖率排序，且相邻 NPC 排在一起减少步行
 local SLOTS = {
-  { key = "wearing", label = "玉兰(鞋冠)", npc = "yu",    ask = "wearing", walk = { "northeast", "north", "east", "east", "north" } },
-  { key = "cloth",   label = "香兰(杂宝)", npc = "xiang", ask = "cloth",   walk = { "northeast", "north", "east", "east" } },
-  { key = "food",    label = "八戒(美食)", npc = "zhu",   ask = "food",    walk = { "northeast", "north", "north", "north", "north", "east", "east" } },
-  { key = "weapon",  label = "相公(兵器)", npc = "xiang", ask = "weapon",  walk = { "northwest", "north", "north", "north", "west", "west", "north" } },
-  { key = "armor",   label = "相婆(护甲)", npc = "xiang", ask = "armor",   walk = { "northwest", "north", "north", "north", "west", "west", "south" } },
+  { key = "ask",     kind = "ask",  label = "陈光蕊(问讯)", npc = "chen",  ask = "ask",     walk = { "southeast", "south", "eastup", "south", "south" } },
+  { key = "kill",    kind = "kill", label = "胡敬德(杀怪)", npc = "hu",    ask = "kill",    walk = { "southeast", "south", "eastup", "south", "southeast" } },
+  { key = "give",    kind = "give", label = "殷温娇(送物)", npc = "yin",   ask = "give",    walk = { "southeast", "south", "eastup", "south", "southwest" } },
+  { key = "wearing", kind = "item", label = "玉兰(鞋冠)",   npc = "yu",    ask = "wearing", walk = { "northeast", "north", "east", "east", "north" } },
+  { key = "cloth",   kind = "item", label = "香兰(杂宝)",   npc = "xiang", ask = "cloth",   walk = { "northeast", "north", "east", "east" } },
+  { key = "food",    kind = "item", label = "八戒(美食)",   npc = "zhu",   ask = "food",    walk = { "northeast", "north", "north", "north", "north", "east", "east" } },
+  { key = "weapon",  kind = "item", label = "相公(兵器)",   npc = "xiang", ask = "weapon",  walk = { "northwest", "north", "north", "north", "west", "west", "north" } },
+  { key = "armor",   kind = "item", label = "相婆(护甲)",   npc = "xiang", ask = "armor",   walk = { "northwest", "north", "north", "north", "west", "west", "south" } },
 }
 
 local PATH_PALACE  = { "north", "north", "north", "north", "north", "northup", "north" }
-local PATH_BANK    = { "west", "south" }
+local PATH_KF_BANK = { "northwest", "north", "west" } -- 开封杨记钱庄 (/d/kaifeng/yangji)
 local PATH_WANSHOU = { "northeast", "north", "north", "north", "north", "northwest", "north", "north", "northup" }
-
--- 长安 + 开封 46 种可直购题库物品映射
-local SHOP_ITEMS = {
-  -- 长安书店 (/d/city/bookstore)
-  ["〖三字经〗"]   = { hub = "changan", walk = { "west", "north" }, buy_id = "san" },
-  ["〖刀法入门〗"] = { hub = "changan", walk = { "west", "north" }, buy_id = "blade-book" },
-  ["〖拳法入门〗"] = { hub = "changan", walk = { "west", "north" }, buy_id = "unarmed-book" },
-  ["〖金刚经〗"]   = { hub = "changan", walk = { "west", "north" }, buy_id = "jingang" },
-  -- 长安兵器铺 (/d/city/bingqipu)
-  ["牛皮盾"] = { hub = "changan", walk = { "east", "south" }, buy_id = "shield" },
-  ["钢叉"]   = { hub = "changan", walk = { "east", "south" }, buy_id = "fork" },
-  ["铁斧"]   = { hub = "changan", walk = { "east", "south" }, buy_id = "axe" },
-  ["铁链"]   = { hub = "changan", walk = { "east", "south" }, buy_id = "tielian" },
-  ["铁锤"]   = { hub = "changan", walk = { "east", "south" }, buy_id = "hammer" },
-  ["镔铁棍"] = { hub = "changan", walk = { "east", "south" }, buy_id = "tiegun" },
-  ["长剑"]   = { hub = "changan", walk = { "east", "south" }, buy_id = "sword" },
-  ["长枪"]   = { hub = "changan", walk = { "east", "south" }, buy_id = "spear" },
-  -- 长安鞋帽衣铺 (/d/city/xiemao)
-  ["圆口布鞋"] = { hub = "changan", walk = { "south", "south", "south", "east" }, buy_id = "shoes" },
-  ["毡帽"]     = { hub = "changan", walk = { "south", "south", "south", "east" }, buy_id = "hat" },
-  ["皮袍"]     = { hub = "changan", walk = { "south", "south", "south", "east" }, buy_id = "pipao" },
-  ["马褂"]     = { hub = "changan", walk = { "south", "south", "south", "east" }, buy_id = "magua" },
-  -- 药铺 / 杂货铺 / 酒馆
-  ["猕猴桃干"] = { hub = "changan", walk = { "south", "south", "east" }, buy_id = "taogan" },
-  ["布袋"]     = { hub = "changan", walk = { "south", "south", "south", "south", "west", "west" }, buy_id = "bag" },
-  ["醋坛子"]   = { hub = "changan", walk = { "south", "south", "south", "south", "west", "west" }, buy_id = "cutan" },
-  ["炸鸡腿"]   = { hub = "changan", walk = { "west", "west", "west", "south", "southeast", "east" }, buy_id = "jitui" },
-  ["红烧狗肉"] = { hub = "changan", walk = { "west", "west", "west", "south", "southeast", "east" }, buy_id = "gourou" },
-  ["蒸酥"]     = { hub = "changan", walk = { "west", "west", "west", "south", "southeast", "east" }, buy_id = "zhengsu" },
-  -- 长安乐府
-  ["五香茶干"]   = { hub = "changan", walk = { "south", "south", "west", "up", "up" }, buy_id = "cha gan" },
-  ["水晶葡萄"]   = { hub = "changan", walk = { "south", "south", "west", "up", "up" }, buy_id = "putao" },
-  ["红烧茯苓猪"] = { hub = "changan", walk = { "south", "south", "west", "up", "up" }, buy_id = "pig" },
-  ["花生豆"]     = { hub = "changan", walk = { "south", "south", "west", "up", "up" }, buy_id = "huasheng" },
-  ["花雕酒袋"]   = { hub = "changan", walk = { "south", "south", "west", "up", "up" }, buy_id = "jiudai" },
-  ["葡萄干"]     = { hub = "changan", walk = { "south", "south", "west", "up", "up" }, buy_id = "putao gan" },
-  ["桂花酒袋"]   = { hub = "changan", walk = { "south", "south", "west", "up", "up", "up" }, buy_id = "jiudai" },
-  -- 长安毛货铺（15 色毫毛）
-  ["栗色毫毛"] = { hub = "changan", walk = { "south", "south", "south", "west" }, buy_id = "maroonhair" },
-  ["棕色毫毛"] = { hub = "changan", walk = { "south", "south", "south", "west" }, buy_id = "brownhair" },
-  ["橙色毫毛"] = { hub = "changan", walk = { "south", "south", "south", "west" }, buy_id = "orangehair" },
-  ["琥色毫毛"] = { hub = "changan", walk = { "south", "south", "south", "west" }, buy_id = "amberhair" },
-  ["白色毫毛"] = { hub = "changan", walk = { "south", "south", "south", "west" }, buy_id = "whitehair" },
-  ["粉色毫毛"] = { hub = "changan", walk = { "south", "south", "south", "west" }, buy_id = "pinkhair" },
-  ["紫色毫毛"] = { hub = "changan", walk = { "south", "south", "south", "west" }, buy_id = "violethair" },
-  ["绛色毫毛"] = { hub = "changan", walk = { "south", "south", "south", "west" }, buy_id = "magentahair" },
-  ["绯色毫毛"] = { hub = "changan", walk = { "south", "south", "south", "west" }, buy_id = "scarlethair" },
-  ["绿色毫毛"] = { hub = "changan", walk = { "south", "south", "south", "west" }, buy_id = "greenhair" },
-  ["蓝色毫毛"] = { hub = "changan", walk = { "south", "south", "south", "west" }, buy_id = "bluehair" },
-  ["赤色毫毛"] = { hub = "changan", walk = { "south", "south", "south", "west" }, buy_id = "redhair" },
-  ["靛色毫毛"] = { hub = "changan", walk = { "south", "south", "south", "west" }, buy_id = "indigohair" },
-  ["黄色毫毛"] = { hub = "changan", walk = { "south", "south", "south", "west" }, buy_id = "yellowhair" },
-  ["黑色毫毛"] = { hub = "changan", walk = { "south", "south", "south", "west" }, buy_id = "blackhair" },
-  -- 开封春春茶馆
-  ["茶壶"] = { hub = "kaifeng", walk = { "northwest", "west" }, buy_id = "chahu" },
-  ["茶干"] = { hub = "kaifeng", walk = { "northwest", "west" }, buy_id = "chagan" },
-}
-
--- 按长度降序预排物品名，避免短词误匹配长词（如 葡萄干 vs 葡萄）
-local SORTED_ITEM_NAMES = {}
-for k in pairs(SHOP_ITEMS) do table.insert(SORTED_ITEM_NAMES, k) end
-table.sort(SORTED_ITEM_NAMES, function(a, b) return #a > #b end)
 
 local OPPOSITE = {
   north = "south", south = "north", east = "west", west = "east",
@@ -103,6 +45,27 @@ local OPPOSITE = {
   eastup = "westdown", westdown = "eastup",
   westup = "eastdown", eastdown = "westup",
 }
+
+-- 预排全服 NPC 与物品名称（按长度降序，避免短词误匹配）
+local SORTED_NPCS  = {}
+local SORTED_ITEMS = {}
+
+local function init_db_index()
+  SORTED_NPCS  = {}
+  SORTED_ITEMS = {}
+  local db = XYJ.kf_db
+  if not db then return end
+  if db.npcs then
+    for k in pairs(db.npcs) do table.insert(SORTED_NPCS, k) end
+    table.sort(SORTED_NPCS, function(a, b) return #a > #b end)
+  end
+  if db.items then
+    for k in pairs(db.items) do table.insert(SORTED_ITEMS, k) end
+    table.sort(SORTED_ITEMS, function(a, b) return #a > #b end)
+  end
+end
+
+init_db_index()
 
 local function reverse_path(steps)
   local rev = {}
@@ -139,26 +102,64 @@ local function shutdown(reason)
   clear_timers()
   Kaifeng.state        = "IDLE"
   Kaifeng.loop_mode    = false
-  Kaifeng.current_item = nil
+  Kaifeng.plan         = nil
+  Kaifeng.ask_buf      = ""
   Kaifeng.current_walk = nil
   Kaifeng.current_hub  = nil
-  if XYJ.fly    then XYJ.fly.cancel() end
-  if XYJ.walker then XYJ.walker.stop() end
+  if XYJ.fly      then XYJ.fly.cancel() end
+  if XYJ.walker   then XYJ.walker.stop() end
+  if XYJ.combat   and XYJ.combat.active then XYJ.combat.stop("开封模块退出") end
+  if XYJ.recovery and XYJ.recovery.active then XYJ.recovery.stop() end
   XYJ.log("INFO", string.format("[KF] 开封任务已关闭（累计完成 %d，三心宫洗牌 %d，原因：%s）",
     Kaifeng.stats.done, Kaifeng.stats.resets, tostring(reason or "done")))
 end
 
--- 安全跨点导航：若当前在室内，先原路退回室外枢纽，再 fly 到目标枢纽并走入目标房
+-- 智能导航：同城自动做公共前缀消元走最短路径，跨城自动退回室外起飞
 local function travel_to(hub, walk_steps, after_fn)
   if not is_active() then return end
   clear_timers()
+  walk_steps = walk_steps or {}
+
+  -- 同城邻近直走优化
+  if Kaifeng.current_hub == hub and Kaifeng.current_walk then
+    local cur = Kaifeng.current_walk
+    local common = 0
+    local limit = math.min(#cur, #walk_steps)
+    while common < limit and cur[common + 1] == walk_steps[common + 1] do
+      common = common + 1
+    end
+    local delta = {}
+    for i = #cur, common + 1, -1 do
+      table.insert(delta, OPPOSITE[cur[i]] or cur[i])
+    end
+    for i = common + 1, #walk_steps do
+      table.insert(delta, walk_steps[i])
+    end
+
+    if #delta == 0 then
+      Kaifeng.current_walk = walk_steps
+      after_fn()
+      return
+    end
+    XYJ.walker.walk(delta, function(ok, reason)
+      if not is_active() then return end
+      if not ok then
+        XYJ.log("WARN", "[KF] 同城步进受阻：" .. tostring(reason))
+        XYJ.runner.release("寻路受阻")
+        return
+      end
+      Kaifeng.current_walk = walk_steps
+      after_fn()
+    end)
+    return
+  end
 
   local function fly_and_walk()
     if not is_active() then return end
     local function do_walk()
       if not is_active() then return end
       Kaifeng.current_hub = hub
-      if walk_steps and #walk_steps > 0 then
+      if #walk_steps > 0 then
         XYJ.walker.walk(walk_steps, function(ok, reason)
           if not is_active() then return end
           if not ok then
@@ -170,12 +171,12 @@ local function travel_to(hub, walk_steps, after_fn)
           after_fn()
         end)
       else
-        Kaifeng.current_walk = nil
+        Kaifeng.current_walk = {}
         after_fn()
       end
     end
 
-    if Kaifeng.current_hub == hub and not Kaifeng.current_walk then
+    if Kaifeng.current_hub == hub and (not Kaifeng.current_walk or #Kaifeng.current_walk == 0) then
       do_walk()
     else
       XYJ.fly.go(hub, function(ok, reason)
@@ -186,7 +187,7 @@ local function travel_to(hub, walk_steps, after_fn)
           return
         end
         Kaifeng.current_hub = hub
-        Kaifeng.current_walk = nil
+        Kaifeng.current_walk = {}
         do_walk()
       end)
     end
@@ -194,7 +195,7 @@ local function travel_to(hub, walk_steps, after_fn)
 
   if Kaifeng.current_walk and #Kaifeng.current_walk > 0 then
     local back = reverse_path(Kaifeng.current_walk)
-    Kaifeng.current_walk = nil
+    Kaifeng.current_walk = {}
     XYJ.walker.walk(back, function()
       if is_active() then fly_and_walk() end
     end)
@@ -203,14 +204,231 @@ local function travel_to(hub, walk_steps, after_fn)
   end
 end
 
+-- 解析陈光蕊(ask)话题词
+local function extract_topic(text, npc_name)
+  -- 特殊倒装句：就<话题>一事拜访<NPC>
+  local t1 = text:match("就([^，。！？]+?)一事拜访")
+  if t1 and t1 ~= "" then return t1 end
+
+  -- 常规句：取 NPC 之后的子串提取话题
+  local _, pos = text:find(npc_name, 1, true)
+  local tail = pos and text:sub(pos + 1) or text
+  local raw = tail:match("([^，。！？、]+?)一事")
+           or tail:match("([^，。！？、]+?)之事")
+           or tail:match("([^，。！？、]+?)的消息")
+           or tail:match("([^，。！？、]+?)的情况")
+           or tail:match("([^，。！？、]+?)的问题")
+  if not raw then return nil end
+
+  -- 剥离常见引导动词前缀
+  local prefixes = {
+    "并询问有关", "并探问有关", "并打听有关", "询问有关", "探问有关", "打听有关",
+    "并询问", "并探问", "并打听", "并告知", "并请教", "并商议", "并问问",
+    "询问", "探问", "打听", "告知", "知道", "请教", "有关", "关于", "问问", "问起",
+  }
+  for _, pfx in ipairs(prefixes) do
+    local s, e = raw:find(pfx, 1, true)
+    if s then
+      raw = raw:sub(e + 1)
+      break
+    end
+  end
+  raw = raw:gsub("^%s+", ""):gsub("%s+$", "")
+  return (raw ~= "") and raw or nil
+end
+
+local function match_npc_in(text)
+  local db = XYJ.kf_db
+  if not db or not db.npcs then return nil, nil end
+  for _, name in ipairs(SORTED_NPCS) do
+    if text:find(name, 1, true) then
+      return name, db.npcs[name]
+    end
+  end
+  return nil, nil
+end
+
+local function match_item_in(text)
+  local db = XYJ.kf_db
+  if not db or not db.items then return nil, nil end
+  for _, name in ipairs(SORTED_ITEMS) do
+    if text:find(name, 1, true) then
+      return name, db.items[name]
+    end
+  end
+  return nil, nil
+end
+
 -- 前向声明
-local next_slot, buy_and_deliver, claim_reward, do_cancel_reset, withdraw_gold
+local next_slot, skip_current_slot, acquire_item, exec_ask, exec_kill, exec_give, exec_item, return_to_slot, claim_reward, withdraw_gold, do_cancel_reset
+
+skip_current_slot = function(reason)
+  local slot = SLOTS[Kaifeng.slot_idx]
+  XYJ.log("INFO", string.format("[KF] 跳过【%s】：%s", slot and slot.label or "?", tostring(reason)))
+  Kaifeng.tried_slots[Kaifeng.slot_idx] = true
+  Kaifeng.plan = nil
+  next_slot()
+end
+
+-- 通用取物器（支持全服商店直购 shop + 可击杀 NPC 掉落摸尸 drop）
+acquire_item = function(item_name, item_info, on_got)
+  if not is_active() then return end
+  clear_timers()
+
+  if item_info.mode == "shop" then
+    Kaifeng.state = "BUYING"
+    Kaifeng._retry_buy = function() acquire_item(item_name, item_info, on_got) end
+    XYJ.log("OK", string.format("[KF] [直购] 前往 %s 购买【%s】(%s)", item_info.hub, item_name, item_info.buy_id))
+    travel_to(item_info.hub, item_info.walk, function()
+      if not is_active() then return end
+      XYJ.sender.send("buy " .. item_info.buy_id)
+      set_timer("post_buy", 1.2, function()
+        if is_active() and Kaifeng.state == "BUYING" then
+          on_got(item_info.buy_id)
+        end
+      end)
+    end)
+  elseif item_info.mode == "drop" then
+    local ok_beat, reasons = XYJ.threat and XYJ.threat.can_beat(item_info) or false, { "缺少战力模块" }
+    if not ok_beat then
+      skip_current_slot(string.format("掉落物【%s】守卫【%s】战力未通过 (%s)",
+        item_name, item_info.npc_name or item_info.npc_id, table.concat(reasons, ";")))
+      return
+    end
+
+    Kaifeng.state = "FARMING"
+    XYJ.log("OK", string.format("[KF] [打落] 战力校验通过！前往 %s 击杀【%s(%s)】获取【%s】",
+      item_info.hub, item_info.npc_name or "?", item_info.npc_id, item_name))
+
+    travel_to(item_info.hub, item_info.walk, function()
+      if not is_active() then return end
+      XYJ.combat.engage(item_info.npc_id, { kill_mode = true, follow = true }, function(ok, reason)
+        if not is_active() or Kaifeng.state ~= "FARMING" then return end
+        if not ok then
+          skip_current_slot("击杀取物失败: " .. tostring(reason))
+          return
+        end
+        Kaifeng.state = "LOOTING"
+        XYJ.sender.send("get " .. item_info.item_id .. " from corpse")
+        XYJ.sender.send("get " .. item_info.item_id)
+        set_timer("post_loot", 1.5, function()
+          if not is_active() or Kaifeng.state ~= "LOOTING" then return end
+          XYJ.recovery.start(function()
+            if is_active() then on_got(item_info.item_id) end
+          end)
+        end)
+      end)
+    end)
+  else
+    skip_current_slot("未知取物模式")
+  end
+end
+
+-- 回开封交差（ask/kill/give 进房自动结算；item 需发 give 指令）
+return_to_slot = function(give_item_id)
+  if not is_active() then return end
+  clear_timers()
+  local slot = SLOTS[Kaifeng.slot_idx]
+  Kaifeng.state = "DELIVERING"
+  Kaifeng._deliver_item_id = give_item_id
+  XYJ.log("INFO", string.format("[KF] 返回开封【%s】交付任务...", slot.label))
+
+  travel_to("kaifeng", slot.walk, function()
+    if not is_active() then return end
+    if give_item_id then
+      XYJ.sender.send("give " .. give_item_id .. " to " .. slot.npc)
+      set_timer("give_fallback", 4.5, function()
+        if is_active() and Kaifeng.state == "DELIVERING" then
+          XYJ.sender.send("give " .. give_item_id .. " to " .. slot.npc)
+        end
+      end)
+    else
+      -- chen/hu/yin 进房 1 秒后 init() 自动结算；若 5 秒无响应则补一次退出重进
+      set_timer("init_fallback", 5.0, function()
+        if is_active() and Kaifeng.state == "DELIVERING" then
+          local last = slot.walk[#slot.walk]
+          local out_dir = OPPOSITE[last] or last
+          XYJ.walker.walk({ out_dir, last }, function() end)
+        end
+      end)
+    end
+  end)
+end
+
+exec_ask = function(npc_name, npc_info, topic)
+  Kaifeng.plan = { kind = "ask", desc = string.format("问讯 %s (%s)", npc_name, topic) }
+  Kaifeng.state = "DOING_ASK"
+  XYJ.log("OK", string.format("[KF] [问讯] 前往 %s 寻找【%s(%s)】询问『%s』",
+    npc_info.hub, npc_name, npc_info.id, topic))
+
+  travel_to(npc_info.hub, npc_info.walk, function()
+    if not is_active() then return end
+    XYJ.sender.send("ask " .. npc_info.id .. " about " .. topic)
+    set_timer("ask_target_timeout", 4.0, function()
+      if is_active() and Kaifeng.state == "DOING_ASK" then
+        skip_current_slot("目标 NPC 未在场或未响应问讯")
+      end
+    end)
+  end)
+end
+
+exec_kill = function(npc_name, npc_info)
+  local ok_beat, reasons = XYJ.threat and XYJ.threat.can_beat(npc_info) or false, { "缺少战力模块" }
+  if not ok_beat then
+    skip_current_slot(string.format("击杀目标【%s】战力未通过 (%s)", npc_name, table.concat(reasons, ";")))
+    return
+  end
+
+  Kaifeng.plan = { kind = "kill", desc = string.format("击杀 %s", npc_name) }
+  Kaifeng.state = "DOING_KILL"
+  XYJ.log("OK", string.format("[KF] [杀怪] 战力校验通过！前往 %s 击杀【%s(%s)】",
+    npc_info.hub, npc_name, npc_info.id))
+
+  travel_to(npc_info.hub, npc_info.walk, function()
+    if not is_active() then return end
+    XYJ.combat.engage(npc_info.id, { kill_mode = true, follow = true }, function(ok, reason)
+      if not is_active() or Kaifeng.state ~= "DOING_KILL" then return end
+      if not ok then
+        skip_current_slot("击杀任务目标失败: " .. tostring(reason))
+        return
+      end
+      XYJ.recovery.start(function()
+        if is_active() then return_to_slot(nil) end
+      end)
+    end)
+  end)
+end
+
+exec_give = function(npc_name, npc_info, item_name, item_info)
+  Kaifeng.plan = { kind = "give", desc = string.format("送 %s 给 %s", item_name, npc_name) }
+  acquire_item(item_name, item_info, function(item_id)
+    if not is_active() then return end
+    Kaifeng.state = "DOING_GIVE"
+    XYJ.log("OK", string.format("[KF] [送物] 前往 %s 将【%s】送给【%s(%s)】",
+      npc_info.hub, item_name, npc_name, npc_info.id))
+    travel_to(npc_info.hub, npc_info.walk, function()
+      if not is_active() then return end
+      XYJ.sender.send("give " .. item_id .. " to " .. npc_info.id)
+      set_timer("post_give_npc", 1.5, function()
+        if is_active() and Kaifeng.state == "DOING_GIVE" then
+          return_to_slot(nil)
+        end
+      end)
+    end)
+  end)
+end
+
+exec_item = function(item_name, item_info)
+  Kaifeng.plan = { kind = "item", desc = string.format("寻物 %s (%s)", item_name, item_info.mode) }
+  acquire_item(item_name, item_info, function(item_id)
+    if is_active() then return_to_slot(item_id) end
+  end)
+end
 
 next_slot = function()
   if not is_active() then return end
   clear_timers()
 
-  -- 查找下一个尚未判为不可直购的槽位
   local chosen = nil
   for i = 1, #SLOTS do
     if not Kaifeng.tried_slots[i] then
@@ -221,55 +439,26 @@ next_slot = function()
   end
 
   if not chosen then
-    XYJ.log("WARN", "[KF] 5 个买物槽位均无法在长安/开封直购，前往三心宫捐款洗牌...")
+    XYJ.log("WARN", "[KF] 全部 8 个开封槽位本轮均不可自动完成，前往三心宫捐款洗牌...")
     do_cancel_reset(true)
     return
   end
 
-  Kaifeng.state = "TO_NPC"
-  Kaifeng.current_item = nil
-  XYJ.log("INFO", string.format("[KF] 前往开封【%s】接取任务...", chosen.label))
+  Kaifeng.state   = "TO_NPC"
+  Kaifeng.plan    = nil
+  Kaifeng.ask_buf = ""
+  XYJ.log("INFO", string.format("[KF] 前往开封【%s】查接任务...", chosen.label))
 
   travel_to("kaifeng", chosen.walk, function()
     if not is_active() then return end
-    Kaifeng.state = "ASKING"
+    Kaifeng.state   = "ASKING"
+    Kaifeng.ask_buf = ""
     XYJ.sender.send("ask " .. chosen.npc .. " about " .. chosen.ask)
 
-    set_timer("ask_timeout", 4.5, function()
+    set_timer("ask_timeout", 3.5, function()
       if is_active() and Kaifeng.state == "ASKING" then
-        XYJ.log("INFO", string.format("[KF] 【%s】所需物品不在直购表内，跳过并检查下一槽位", chosen.label))
-        Kaifeng.tried_slots[Kaifeng.slot_idx] = true
-        next_slot()
+        skip_current_slot("目标 NPC/物品不在全服安全索引库中")
       end
-    end)
-  end)
-end
-
-buy_and_deliver = function(item_name, shop)
-  if not is_active() then return end
-  clear_timers()
-  local slot = SLOTS[Kaifeng.slot_idx]
-  Kaifeng.current_item = { name = item_name, shop = shop }
-  Kaifeng.state = "BUYING"
-  XYJ.log("OK", string.format("[KF] 命中直购物品【%s】-> 前往 %s 购买 (%s)", item_name, shop.hub, shop.buy_id))
-
-  travel_to(shop.hub, shop.walk, function()
-    if not is_active() then return end
-    XYJ.sender.send("buy " .. shop.buy_id)
-    set_timer("post_buy", 1.2, function()
-      if not is_active() or Kaifeng.state ~= "BUYING" then return end
-      Kaifeng.state = "DELIVERING"
-      XYJ.log("INFO", string.format("[KF] 已购入【%s】，返回开封【%s】交付...", item_name, slot.label))
-      travel_to("kaifeng", slot.walk, function()
-        if not is_active() then return end
-        XYJ.sender.send("give " .. shop.buy_id .. " to " .. slot.npc)
-        set_timer("give_check", 4.0, function()
-          if is_active() and Kaifeng.state == "DELIVERING" then
-            -- 若未收到拒收也未收到祥云，再补交一次兜底
-            XYJ.sender.send("give " .. shop.buy_id .. " to " .. slot.npc)
-          end
-        end)
-      end)
     end)
   end)
 end
@@ -286,7 +475,7 @@ claim_reward = function(resume_after)
     XYJ.log("INFO", "[KF] 已进入皇宫大殿，等待太宗与大臣颁赏...")
     set_timer("reward_timeout", 12, function()
       if is_active() and Kaifeng.state == "REWARD" then
-        XYJ.log("WARN", "[KF] 等待皇宫赏赐超时（可能当前无待领祥云），退出大殿")
+        XYJ.log("WARN", "[KF] 等待皇宫赏赐超时（可能当前无待领祥云）")
         if Kaifeng._resume_after_reward and Kaifeng.loop_mode then
           next_slot()
         else
@@ -301,8 +490,8 @@ withdraw_gold = function(after_fn)
   if not is_active() then return end
   clear_timers()
   Kaifeng.state = "BANK"
-  XYJ.log("INFO", string.format("[KF] 身上金子不足，前往长安钱庄取 %d 两黄金...", Kaifeng.cfg.withdraw_gold))
-  travel_to("changan", PATH_BANK, function()
+  XYJ.log("INFO", string.format("[KF] 身上金子不足，就近前往开封杨记钱庄取 %d 两黄金...", Kaifeng.cfg.withdraw_gold))
+  travel_to("kaifeng", PATH_KF_BANK, function()
     if not is_active() then return end
     XYJ.sender.send("withdraw " .. Kaifeng.cfg.withdraw_gold .. " gold")
     set_timer("post_withdraw", 1.2, function()
@@ -325,7 +514,6 @@ do_cancel_reset = function(resume_after)
       if not is_active() or Kaifeng.state ~= "CANCEL_DONATE" then return end
       Kaifeng.state = "CANCEL_SIT"
       Kaifeng.sit_stage = 1
-      -- wanshou -> north(sanxin) -> north(ningxin) -> ning
       XYJ.walker.walk({ "north", "north" }, function(ok)
         if not is_active() or not ok then return end
         XYJ.log("INFO", "[KF] [1/3] 宁心宫 -> ning")
@@ -342,12 +530,18 @@ function Kaifeng.start(mode)
     XYJ.log("WARN", "[KF] 请先执行 #sync 同步角色状态")
     return
   end
+  if not XYJ.kf_db then
+    XYJ.log("WARN", "[KF] 未加载 ~/xyj-bot/nav/kf_db.lua！请先执行 cp /tmp/kf_db.lua ~/xyj-bot/nav/kf_db.lua 并 #reload")
+    return
+  end
+  init_db_index()
   XYJ.runner.acquire("kf", shutdown)
   Kaifeng.loop_mode    = (mode == "loop")
   Kaifeng.tried_slots  = {}
   Kaifeng.current_walk = nil
   Kaifeng.current_hub  = nil
-  XYJ.log("OK", string.format("[KF] 启动开封府买物 Quest（模式：%s）", Kaifeng.loop_mode and "循环" or "单次"))
+  XYJ.log("OK", string.format("[KF] 启动开封府全 8 槽 Quest（模式：%s，索引 %d NPC / %d 物品）",
+    Kaifeng.loop_mode and "循环" or "单次", #SORTED_NPCS, #SORTED_ITEMS))
   next_slot()
 end
 
@@ -368,61 +562,103 @@ function Kaifeng.cancel()
 end
 
 function Kaifeng.stop()
-  if is_active() then
-    XYJ.runner.release("手动停止")
-  else
-    shutdown("手动停止")
-  end
+  if is_active() then XYJ.runner.release("手动停止") else shutdown("手动停止") end
 end
 
 -- ======================== 精确触发器 ========================
 
--- 1. 身上已有待领祥云 -> 立刻转去长安皇宫领赏
+-- 1. 身上已有待领祥云 -> 立刻进宫领赏
 XYJ.reg_trigger(tempRegexTrigger("身上祥云环绕，何不去从速赴长安进宫请赏？", function()
   if is_active() and Kaifeng.state == "ASKING" then
     claim_reward(true)
   end
 end))
 
--- 2. 领任务时扫描物品名：命中 SHOP_ITEMS 立刻直购交付
+-- 2. 全 8 槽派发解析（缓存多行以兼容换行句子）
 XYJ.reg_trigger(tempRegexTrigger("^(.+)$", function()
   if not is_active() or Kaifeng.state ~= "ASKING" then return end
   local l = matches[2]
-  for _, name in ipairs(SORTED_ITEM_NAMES) do
-    if l:find(name, 1, true) then
-      buy_and_deliver(name, SHOP_ITEMS[name])
-      return
+  if l:find("你向.+打听有关") then
+    Kaifeng.ask_buf = ""
+    return
+  end
+  Kaifeng.ask_buf = Kaifeng.ask_buf .. l
+  local slot = SLOTS[Kaifeng.slot_idx]
+  if not slot then return end
+
+  if slot.kind == "ask" then
+    local npc_name, npc_info = match_npc_in(Kaifeng.ask_buf)
+    if npc_name and npc_info then
+      local topic = extract_topic(Kaifeng.ask_buf, npc_name)
+      if topic then
+        clear_timers()
+        exec_ask(npc_name, npc_info, topic)
+      end
+    end
+  elseif slot.kind == "kill" then
+    local npc_name, npc_info = match_npc_in(Kaifeng.ask_buf)
+    if npc_name and npc_info then
+      clear_timers()
+      exec_kill(npc_name, npc_info)
+    end
+  elseif slot.kind == "give" then
+    local npc_name, npc_info = match_npc_in(Kaifeng.ask_buf)
+    local item_name, item_info = match_item_in(Kaifeng.ask_buf)
+    if npc_name and npc_info and item_name and item_info then
+      clear_timers()
+      exec_give(npc_name, npc_info, item_name, item_info)
+    end
+  elseif slot.kind == "item" then
+    local item_name, item_info = match_item_in(Kaifeng.ask_buf)
+    if item_name and item_info then
+      clear_timers()
+      exec_item(item_name, item_info)
     end
   end
 end))
 
--- 3. 交任务过早(35~115s 保护期) -> 自动等待 15 秒后重交
+-- 3. 问讯(ask)目标回复确认 -> 立刻回陈光蕊处结算
+XYJ.reg_trigger(tempRegexTrigger("(?:知道了。|我这就会动身，您请先回吧。|好的。|多谢来访，我这就去办。|好，我马上就去准备。)", function()
+  if is_active() and Kaifeng.state == "DOING_ASK" then
+    clear_timers()
+    XYJ.log("OK", "[KF] [问讯] 目标已应允，返回陈光蕊处自动结算")
+    return_to_slot(nil)
+  end
+end))
+
+-- 4. 交任务过早(35~115s 保护期) -> 等待 15s 重交或退一步重进触发 init()
 XYJ.reg_trigger(tempRegexTrigger("(?:不会这么快吧|老夫怕是有假|妾身怕是有假|姑娘想要真货也|俺老猪不要假货)", function()
-  if not is_active() or Kaifeng.state ~= "DELIVERING" or not Kaifeng.current_item then return end
+  if not is_active() or Kaifeng.state ~= "DELIVERING" then return end
   clear_timers()
   local slot = SLOTS[Kaifeng.slot_idx]
-  local buy_id = Kaifeng.current_item.shop.buy_id
-  XYJ.log("INFO", string.format("[KF] 交付过早（受 35~115 秒冷却保护），%d 秒后自动重试交付...", Kaifeng.cfg.retry_give_s))
-  set_timer("retry_give", Kaifeng.cfg.retry_give_s, function()
-    if is_active() and Kaifeng.state == "DELIVERING" then
-      XYJ.sender.send("give " .. buy_id .. " to " .. slot.npc)
+  XYJ.log("INFO", string.format("[KF] 交付过早（受冷却保护），%d 秒后自动重试...", Kaifeng.cfg.retry_wait_s))
+
+  set_timer("retry_deliver", Kaifeng.cfg.retry_wait_s, function()
+    if not is_active() or Kaifeng.state ~= "DELIVERING" then return end
+    if Kaifeng._deliver_item_id then
+      XYJ.sender.send("give " .. Kaifeng._deliver_item_id .. " to " .. slot.npc)
+    else
+      local last = slot.walk[#slot.walk]
+      local out_dir = OPPOSITE[last] or last
+      XYJ.walker.walk({ out_dir, last }, function() end)
     end
   end)
 end))
 
--- 4. 交付成功升起祥云 -> 前往长安皇宫请赏
+-- 5. 交付成功升起祥云 -> 前往长安皇宫请赏
 XYJ.reg_trigger(tempRegexTrigger("慢慢地一小团.+色祥云在你的身边升起。", function()
   if is_active() and Kaifeng.state == "DELIVERING" then
+    clear_timers()
     Kaifeng.stats.done = Kaifeng.stats.done + 1
-    Kaifeng.tried_slots[Kaifeng.slot_idx] = nil -- 该槽位已清空可再接
-    XYJ.log("OK", string.format("[KF] 第 %d 个开封任务交付成功！前往皇宫领赏", Kaifeng.stats.done))
+    Kaifeng.tried_slots[Kaifeng.slot_idx] = nil
+    XYJ.log("OK", string.format("[KF] 第 %d 个开封任务完成！前往皇宫领赏", Kaifeng.stats.done))
     set_timer("go_palace", 0.8, function()
       if is_active() then claim_reward(Kaifeng.loop_mode) end
     end)
   end
 end))
 
--- 5. 长安皇宫领赏完毕（清零 quest/reward 并解除 busy）
+-- 6. 长安皇宫领赏完毕
 XYJ.reg_trigger(tempRegexTrigger("你连忙俯身一拜，小心翼翼地站起来。", function()
   if not is_active() or Kaifeng.state ~= "REWARD" then return end
   clear_timers()
@@ -437,45 +673,38 @@ XYJ.reg_trigger(tempRegexTrigger("你连忙俯身一拜，小心翼翼地站起�
   end)
 end))
 
--- 6. 捐款没金子 -> 自动去长安钱庄取款再回来洗牌
-XYJ.reg_trigger(tempRegexTrigger("(?:你身上没有这样东西。|你没有那么多的)", function()
-  if is_active() and Kaifeng.state == "CANCEL_DONATE" then
+-- 7. 买物或捐款缺钱 -> 就近去开封杨记钱庄取 50 两黄金再续跑
+XYJ.reg_trigger(tempRegexTrigger("(?:你身上没有这样东西。|你没有那么多的|你付不起|你的钱不够)", function()
+  if not is_active() then return end
+  if Kaifeng.state == "CANCEL_DONATE" then
     clear_timers()
     local resume = Kaifeng._resume_after_cancel
-    withdraw_gold(function()
-      do_cancel_reset(resume)
-    end)
+    withdraw_gold(function() do_cancel_reset(resume) end)
+  elseif Kaifeng.state == "BUYING" and Kaifeng._retry_buy then
+    clear_timers()
+    local fn = Kaifeng._retry_buy
+    withdraw_gold(fn)
   end
 end))
 
--- 7. 三心宫三拜流转：宁心(ning) -> 清心(qing) -> 静心(jing) -> 回三心宫自动清 8 槽
+-- 8. 三心宫三拜流转：宁心 -> 清心 -> 静心 -> 回三心宫清 8 槽
 XYJ.reg_trigger(tempRegexTrigger("你深深地吐出一口气，徐徐站了起来。", function()
   if not is_active() or Kaifeng.state ~= "CANCEL_SIT" then return end
   clear_timers()
-
   if Kaifeng.sit_stage == 1 then
     Kaifeng.sit_stage = 2
     XYJ.walker.walk({ "west" }, function(ok)
-      if is_active() and ok then
-        XYJ.log("INFO", "[KF] [2/3] 清心宫 -> qing")
-        XYJ.sender.send("qing")
-      end
+      if is_active() and ok then XYJ.log("INFO", "[KF] [2/3] 清心宫 -> qing"); XYJ.sender.send("qing") end
     end)
   elseif Kaifeng.sit_stage == 2 then
     Kaifeng.sit_stage = 3
     XYJ.walker.walk({ "east", "east" }, function(ok)
-      if is_active() and ok then
-        XYJ.log("INFO", "[KF] [3/3] 静心宫 -> jing")
-        XYJ.sender.send("jing")
-      end
+      if is_active() and ok then XYJ.log("INFO", "[KF] [3/3] 静心宫 -> jing"); XYJ.sender.send("jing") end
     end)
   elseif Kaifeng.sit_stage == 3 then
     Kaifeng.state = "CANCEL_CLEAR"
-    -- jingxin -> west(ningxin) -> south(sanxin 触发清空)
     XYJ.walker.walk({ "west", "south" }, function(ok)
-      if is_active() and ok then
-        XYJ.log("INFO", "[KF] 已返抵三心宫，等待清空 8 槽...")
-      end
+      if is_active() and ok then XYJ.log("INFO", "[KF] 已返抵三心宫，等待清空 8 槽...") end
     end)
   end
 end))
@@ -487,9 +716,9 @@ XYJ.reg_trigger(tempRegexTrigger("你走出三心宫，呼出一口气，顿时�
   Kaifeng.tried_slots = {}
   XYJ.log("OK", "[KF] 三心宫三拜完成，全部 8 个开封任务槽已清空！")
 
-  -- 从三心宫退回万寿宫门外，再按需续跑
   XYJ.walker.walk({ "south" }, function()
     if not is_active() then return end
+    Kaifeng.current_hub  = "kaifeng"
     Kaifeng.current_walk = PATH_WANSHOU
     if Kaifeng._resume_after_cancel and Kaifeng.loop_mode then
       next_slot()

@@ -96,7 +96,8 @@ XYJ.ui       = XYJ.load("ui/panel.lua")
 XYJ.threat   = XYJ.load("core/threat.lua")
 XYJ.menpai   = XYJ.load("tasks/menpai.lua")
 XYJ.rulai    = XYJ.load("tasks/rulai.lua")
-XYJ.kaifeng  = XYJ.load("tasks/kaifeng.lua")
+XYJ.kf_db   = XYJ.load("nav/kf_db.lua")
+XYJ.kaifeng = XYJ.load("tasks/kaifeng.lua")
 
 -- 全局急停：清空发包队列、停恢复、广播停机事件
 function XYJ.stop_all(reason)

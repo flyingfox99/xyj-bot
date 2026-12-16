@@ -233,8 +233,9 @@ local function build_task_html()
     local kf = XYJ.kaifeng
     title_text = "开封府 Quest (" .. (kf.loop_mode and "循环" or "单次") .. ")"
     table.insert(detail_lines, "状态：<font color='#fde047'>" .. tostring(kf.state) .. "</font>")
-    if kf.current_item then
-      table.insert(detail_lines, "采购：<font color='#93c5fd'>" .. tostring(kf.current_item.name) .. "</font>")
+    
+    if kf.plan and kf.plan.desc then
+      table.insert(detail_lines, "当前：<font color='#93c5fd'>" .. tostring(kf.plan.desc) .. "</font>")
     end
     table.insert(detail_lines, string.format("累计：完成 <b>%d</b> | 洗牌 %d", kf.stats.done or 0, kf.stats.resets or 0))
 
