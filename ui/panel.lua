@@ -201,7 +201,44 @@ local function build_task_html()
     end
     table.insert(detail_lines, string.format("累计：击杀 <b>%d</b> | 取消 %d",
       m.stats.killed or 0, m.stats.canceled or 0))
-  elseif mod_name == "fight" then
+  
+  elseif mod_name == "mp" then
+    badge_color = "#a855f7"
+    local mp = XYJ.menpai
+    title_text = "门派灭妖 (" .. (mp.loop_mode and "循环" or "单次") .. ")"
+    table.insert(detail_lines, "状态：<font color='#fde047'>" .. tostring(mp.state) .. "</font>")
+    if mp.target then
+      table.insert(detail_lines, string.format("目标：<font color='#fca5a5'>%s</font> (%s)", mp.target.name or "?", mp.target.id or "?"))
+      table.insert(detail_lines, "区域：<font color='#93c5fd'>" .. tostring(mp.target.region or "?") .. "</font>")
+    else
+      table.insert(detail_lines, "目标：待领取")
+    end
+    table.insert(detail_lines, string.format("累计：击杀 <b>%d</b> | 取消 %d", mp.stats.killed or 0, mp.stats.canceled or 0))
+  
+  elseif mod_name == "rulai" then
+    badge_color = "#eab308"
+    local r = XYJ.rulai
+    title_text = "灵山如来 (" .. (r.loop_mode and "循环" or "单次") .. ")"
+    table.insert(detail_lines, "状态：<font color='#fde047'>" .. tostring(r.state) .. "</font>")
+    if r.target then
+      table.insert(detail_lines, string.format("目标：[%s] <font color='#fca5a5'>%s</font> (%s)", r.target.kind or "?", r.target.name or "?", r.target.id or "?"))
+      table.insert(detail_lines, "区域：<font color='#93c5fd'>" .. tostring(r.target.region or "?") .. "</font>")
+    else
+      table.insert(detail_lines, "目标：待领取 / 参悟中")
+    end
+    table.insert(detail_lines, string.format("累计：完成 <b>%d</b> | 取消 %d", r.stats.done or 0, r.stats.canceled or 0))
+  
+  elseif mod_name == "kf" then
+    badge_color = "#ec4899"
+    local kf = XYJ.kaifeng
+    title_text = "开封府 Quest (" .. (kf.loop_mode and "循环" or "单次") .. ")"
+    table.insert(detail_lines, "状态：<font color='#fde047'>" .. tostring(kf.state) .. "</font>")
+    if kf.current_item then
+      table.insert(detail_lines, "采购：<font color='#93c5fd'>" .. tostring(kf.current_item.name) .. "</font>")
+    end
+    table.insert(detail_lines, string.format("累计：完成 <b>%d</b> | 洗牌 %d", kf.stats.done or 0, kf.stats.resets or 0))
+
+    elseif mod_name == "fight" then
     badge_color = "#f97316"
     local c = XYJ.combat
     title_text = "战斗辅助 (#fight)"

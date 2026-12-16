@@ -85,6 +85,7 @@ XYJ.runner   = XYJ.load("core/runner.lua")
 XYJ.status   = XYJ.load("core/status.lua")
 XYJ.skills   = XYJ.load("core/skills.lua")
 XYJ.recovery = XYJ.load("core/recovery.lua")
+XYJ.obstacles = XYJ.load("nav/obstacles.lua")
 XYJ.walker   = XYJ.load("nav/walker.lua")
 XYJ.fly      = XYJ.load("nav/fly.lua")
 XYJ.baihua   = XYJ.load("tasks/baihua.lua")
@@ -92,6 +93,10 @@ XYJ.combat   = XYJ.load("combat/engine.lua")
 XYJ.mieyao   = XYJ.load("tasks/mieyao.lua")
 XYJ.regions  = XYJ.load("nav/regions.lua")
 XYJ.ui       = XYJ.load("ui/panel.lua")
+XYJ.threat   = XYJ.load("core/threat.lua")
+XYJ.menpai   = XYJ.load("tasks/menpai.lua")
+XYJ.rulai    = XYJ.load("tasks/rulai.lua")
+XYJ.kaifeng  = XYJ.load("tasks/kaifeng.lua")
 
 -- 全局急停：清空发包队列、停恢复、广播停机事件
 function XYJ.stop_all(reason)
@@ -132,6 +137,92 @@ XYJ.reg_alias(tempAlias("^#ytg(?:\\s+(\\S+))?$",    function() handle_mieyao("yt
 XYJ.reg_alias(tempAlias("^#lijing(?:\\s+(\\S+))?$", function() handle_mieyao("lijing", matches[2]) end))
 XYJ.reg_alias(tempAlias("^#ui$", function() XYJ.ui.toggle() end))
 
+-- 手动步进测试：#walk @push_jingji;westup 或 #walk east;east;enter
+XYJ.reg_alias(tempAlias("^#walk\\s+(.+)$", function()
+  local arg = matches[2]:gsub("^%s+", ""):gsub("%s+$", "")
+  if arg == "stop" then
+    XYJ.walker.stop()
+    return
+  end
+  XYJ.walker.walk(arg, function(ok, reason)
+    XYJ.log(ok and "OK" or "WARN", "[Walk] 步进结束: " .. tostring(reason))
+  end)
+end))
+
+-- 单区巡逻测试：#patrol 荆棘岭 / #patrol 乌鸡国
+XYJ.reg_alias(tempAlias("^#patrol\\s+(.+)$", function()
+  local name = matches[2]:gsub("^%s+", ""):gsub("%s+$", "")
+  local reg = XYJ.regions and XYJ.regions.get(name)
+  if not reg or not reg.patrol or #reg.patrol == 0 then
+    XYJ.log("WARN", "[Patrol] 未找到该区域的巡逻路径: " .. name)
+    return
+  end
+  XYJ.log("INFO", string.format("[Patrol] 开始测试【%s】巡逻 (%d 步)...", name, #reg.patrol))
+  XYJ.walker.walk(reg.patrol, function(ok, reason)
+    XYJ.log(ok and "OK" or "WARN", "[Patrol] 巡逻结束: " .. tostring(reason))
+  end)
+end))
+-- 自定义连招
+XYJ.reg_alias(tempAlias("^#combo(?:\\s+(.+))?$", function()
+  local arg = matches[2] and matches[2]:gsub("^%s+", ""):gsub("%s+$", "") or ""
+  if arg == "" then
+    XYJ.combat.show_combo()
+  elseif arg == "auto" or arg == "clear" then
+    XYJ.combat.set_combo("")
+  elseif arg:sub(1, 4) == "set " then
+    XYJ.combat.set_combo(arg:sub(5))
+  else
+    XYJ.combat.set_combo(arg)
+  end
+end))
+
+-- 门派灭妖：#mp [loop|cancel|stop|wzg|fc]
+XYJ.reg_alias(tempAlias("^#mp(?:\\s+(.+))?$", function()
+  local raw = matches[2] and matches[2]:lower() or ""
+  if raw == "stop" then
+    XYJ.menpai.stop()
+  elseif raw:find("cancel") then
+    local sect = raw:find("fc") and "fc" or (raw:find("wzg") and "wzg" or nil)
+    XYJ.menpai.cancel(sect)
+  else
+    local mode = raw:find("loop") and "loop" or "once"
+    local sect = raw:find("fc") and "fc" or (raw:find("wzg") and "wzg" or nil)
+    XYJ.menpai.start(mode, sect)
+  end
+end))
+
+-- 如来任务：#rulai [loop|cancel|chan|stop]
+XYJ.reg_alias(tempAlias("^#rulai(?:\\s+(\\S+))?$", function()
+  local arg = matches[2] and matches[2]:lower() or ""
+  if arg == "stop" then
+    XYJ.rulai.stop()
+  elseif arg == "cancel" then
+    XYJ.rulai.cancel()
+  elseif arg == "chan" then
+    XYJ.rulai.chan()
+  elseif arg == "loop" then
+    XYJ.rulai.start("loop")
+  else
+    XYJ.rulai.start("once")
+  end
+end))
+
+-- 开封府任务：#kf [loop|reward|cancel|stop]
+XYJ.reg_alias(tempAlias("^#kf(?:\\s+(\\S+))?$", function()
+  local arg = matches[2] and matches[2]:lower() or ""
+  if arg == "stop" then
+    XYJ.kaifeng.stop()
+  elseif arg == "reward" then
+    XYJ.kaifeng.reward()
+  elseif arg == "cancel" then
+    XYJ.kaifeng.cancel()
+  elseif arg == "loop" then
+    XYJ.kaifeng.start("loop")
+  else
+    XYJ.kaifeng.start("once")
+  end
+end))
+
 -- 注册当前与规划指令说明
 XYJ.help.register("core",   "#help [分类]",   "查看指令帮助（分类: core/assist/nav/combat/task）", true)
 XYJ.help.register("core",   "#reload",        "热重载全部外置 Lua 脚本（不掉线）", true)
@@ -140,13 +231,15 @@ XYJ.help.register("core",   "#sync",          "同步角色门派、技能、激
 XYJ.help.register("core",   "#stat",          "显示角色实时状态卡片", true)
 XYJ.help.register("core",   "#moves",         "按当前门派+激发筛选可用法术与绝招", true)
 XYJ.help.register("core",   "#task",          "查看当前独占运行的任务模块", true)
+XYJ.help.register("core",   "#ui", "显示或隐藏右侧状态与任务信息面板", true)
 
 XYJ.help.register("assist", "#rec",           "一键自动疗伤/回血/打坐/冥思至满状态", true)
 XYJ.help.register("assist", "#rec stop",      "手动停止自动恢复", true)
 
 XYJ.help.register("nav",  "#fly <地名>",  "校验状态并飞行到指定枢纽", true)
 XYJ.help.register("nav",  "#back",        "安全返回长安中心复位", true)
-XYJ.help.register("nav",  "#walk <路径>", "按分号路径步进移动（例: #walk n;n;e）", true)
+XYJ.help.register("nav",  "#walk <路径|stop>", "按分号分隔路径自动步进（支持开门/机关/清障）", true)
+XYJ.help.register("nav",  "#patrol <区域名>",  "原地测试指定区域的巡逻与机关路径", true)
 
 XYJ.help.register("combat", "#fight [目标]",  "按可用招式表半自动辅助施法/出招", true)
 
@@ -154,8 +247,10 @@ XYJ.help.register("task",   "#baihua go",     "自动飞蓬莱过红颜洞并跳
 XYJ.help.register("task",   "#baihua [loop]", "百花谷吃花（默认单次，加 loop 循环，#baihua stop 停）", true)
 XYJ.help.register("task",   "#ytg [loop]",    "袁天罡灭妖任务（单次/循环）", true)
 XYJ.help.register("task",   "#lijing [loop]", "李靖任务（单次/循环）", true)
-XYJ.help.register("task",   "#mp [loop]",     "门派任务（单次/循环）", false)
-XYJ.help.register("task",   "#rulai [loop]",  "如来任务（单次/循环）", false)
-XYJ.help.register("core",   "#ui", "显示或隐藏右侧状态与任务信息面板", true)
+XYJ.help.register("task",   "#mp [loop]",     "门派任务（单次/循环）", true)
+XYJ.help.register("task",   "#rulai [loop]",  "如来任务（单次/循环）", true)
+XYJ.help.register("task", "#kf [loop|reward|cancel|stop]", "开封府买物 Quest / 三心宫洗牌 / 皇宫请赏", true)
+
+XYJ.help.register("combat", "#combo [set 招式1;招式2|auto]", "查看或自定义战斗连招顺序（自动保存）", true)
 
 XYJ.log("OK", "XYJ Bot v0.2.1 加载完成 | 输入 #help 查看全部指令")

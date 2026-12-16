@@ -1,10 +1,12 @@
 -- ~/xyj-bot/combat/engine.lua
+-- 能力驱动 + 自定义连招战斗引擎
 local Combat = {
   active           = false,
   standalone       = false,
   target           = nil,
   kill_mode        = true,
   follow_target    = false,
+  stop_on_stun     = false,
   cb               = nil,
   timers           = {},
   busy_until       = 0,
@@ -13,6 +15,7 @@ local Combat = {
   moved_after_flee = false,
   cd_until         = {},
   last_cmd         = nil,
+  custom_moves     = {},
   cfg = {
     tick_sec        = 1.2,
     hp_poll_sec     = 3.5,
@@ -35,9 +38,73 @@ local CN_DIR = {
   ["西上"] = "westup", ["西下"] = "westdown",
 }
 
+local COMBO_FILE = getMudletHomeDir() .. "/xyj_combat_combo.lua"
+
+local SELF_PREFIXES = {
+  "exert ", "cast sanqing", "cast hufa", "cast jingang",
+  "cast tudun", "cast escape", "cast shuidun", "cast fenshen",
+}
+
 local function now()
   return (type(getEpoch) == "function") and getEpoch() or os.time()
 end
+
+local function is_self_cmd(cmd)
+  for _, pfx in ipairs(SELF_PREFIXES) do
+    if cmd:sub(1, #pfx) == pfx then return true end
+  end
+  return false
+end
+
+local function load_combo()
+  local saved = {}
+  if type(table.load) == "function" and io.exists and io.exists(COMBO_FILE) then
+    pcall(table.load, COMBO_FILE, saved)
+  end
+  Combat.custom_moves = (type(saved.moves) == "table") and saved.moves or {}
+end
+
+local function save_combo()
+  if type(table.save) == "function" then
+    pcall(table.save, COMBO_FILE, { moves = Combat.custom_moves })
+  end
+end
+
+function Combat.set_combo(raw)
+  local list = {}
+  local normalized = raw:gsub("；", ","):gsub("，", ","):gsub(";", ","):gsub("|", ",")
+  for item in normalized:gmatch("[^,]+") do
+    local cmd = item:gsub("^%s+", ""):gsub("%s+$", ""):lower()
+    if cmd ~= "" then table.insert(list, cmd) end
+  end
+  Combat.custom_moves = list
+  save_combo()
+  if #list == 0 then
+    XYJ.log("OK", "[Combat] 已切换为全自动选招模式")
+  else
+    XYJ.log("OK", "[Combat] 已保存自定义连招 (" .. #list .. " 招): " .. table.concat(list, " -> "))
+  end
+end
+
+function Combat.show_combo()
+  if #Combat.custom_moves > 0 then
+    XYJ.log("INFO", "[Combat] 当前为【自定义连招】：")
+    for i, cmd in ipairs(Combat.custom_moves) do
+      XYJ.log("INFO", string.format("  %d. %s", i, cmd))
+    end
+  else
+    XYJ.log("INFO", "[Combat] 当前为【全自动选招】模式（按技能库优先级自动施放）")
+  end
+  local avail = XYJ.skills and XYJ.skills.available() or {}
+  if #avail > 0 then
+    local names = {}
+    for _, m in ipairs(avail) do table.insert(names, m.cmd) end
+    XYJ.log("INFO", "[Combat] 本角色可用招式参考：" .. table.concat(names, " | "))
+  end
+  XYJ.log("INFO", "[Combat] 用法: #combo set 招式1, 招式2  |  #combo auto 切回自动")
+end
+
+load_combo()
 
 local function clear_timers()
   for k, id in pairs(Combat.timers) do
@@ -67,6 +134,7 @@ local function finish(ok, reason)
   Combat.standalone       = false
   Combat.target           = nil
   Combat.follow_target    = false
+  Combat.stop_on_stun     = false
   Combat.cb               = nil
   Combat.last_cmd         = nil
   Combat.flee_grace_until = 0
@@ -83,17 +151,44 @@ local function finish(ok, reason)
 end
 
 local function pick_move()
+  local t = now()
+
+  -- 1. 优先走玩家自定义连招列表
+  if #Combat.custom_moves > 0 then
+    local candidates = {}
+    for idx, cmd in ipairs(Combat.custom_moves) do
+      local is_cast = (cmd:sub(1, 5) == "cast ")
+      local cd_ok   = (Combat.cd_until[cmd] or 0) <= t
+      local cast_ok = (not is_cast) or (Combat.nocast_until <= t)
+      if cd_ok and cast_ok then
+        table.insert(candidates, {
+          cmd  = cmd,
+          role = is_self_cmd(cmd) and "buff" or "burst",
+          idx  = idx,
+        })
+      end
+    end
+    if #candidates == 0 then return nil end
+    table.sort(candidates, function(a, b)
+      local ta = Combat.cd_until[a.cmd] or 0
+      local tb = Combat.cd_until[b.cmd] or 0
+      if ta ~= tb then return ta < tb end
+      return a.idx < b.idx
+    end)
+    return candidates[1]
+  end
+
+  -- 2. 默认全自动选招逻辑
   local list = XYJ.skills and XYJ.skills.available() or {}
   if #list == 0 then return nil end
 
   local d = XYJ.status and XYJ.status.data or {}
-  local t = now()
   local role_prio = { buff = 1, summon = 2, control = 3, burst = 4 }
 
   local candidates = {}
   for _, m in ipairs(list) do
     if m.role ~= "escape" then
-      local is_cast = m.cmd:sub(1, 5) == "cast "
+      local is_cast = (m.cmd:sub(1, 5) == "cast ")
       local cd_ok   = (Combat.cd_until[m.cmd] or 0) <= t
       local cast_ok = (not is_cast) or (Combat.nocast_until <= t)
       local res_ok  = true
@@ -137,7 +232,7 @@ local function combat_tick()
       local m = pick_move()
       if m then
         local cmd = m.cmd
-        local is_self = (m.role == "buff" or m.role == "summon")
+        local is_self = (m.role == "buff" or m.role == "summon") or is_self_cmd(cmd)
         if Combat.target and not is_self then
           cmd = cmd .. " on " .. Combat.target
         end
@@ -158,7 +253,6 @@ local function poll_hp()
   set_timer("hp_poll", Combat.cfg.hp_poll_sec, poll_hp)
 end
 
--- 内嵌调用接口（供任务模块复用）
 function Combat.engage(target_id, opts, cb)
   opts = opts or {}
   clear_timers()
@@ -167,13 +261,18 @@ function Combat.engage(target_id, opts, cb)
   Combat.target           = (target_id and target_id ~= "") and target_id or nil
   Combat.kill_mode        = (opts.kill_mode ~= false)
   Combat.follow_target    = (opts.follow == true) and (Combat.target ~= nil)
+  Combat.stop_on_stun     = (opts.stop_on_stun == true)
   Combat.cb               = cb
   Combat.busy_until       = 0
   Combat.nocast_until     = 0
   Combat.flee_grace_until = 0
   Combat.moved_after_flee = false
-  Combat.cd_until         = {}
   Combat.last_cmd         = nil
+
+  local t_now = now()
+  for k, ts in pairs(Combat.cd_until) do
+    if ts <= t_now then Combat.cd_until[k] = nil end
+  end
 
   XYJ.log("OK", string.format("[Combat] 启动辅助战斗 (目标: %s, 模式: %s%s)",
     Combat.target or "当前交战对象",
@@ -209,24 +308,20 @@ end
 
 -- ======================== 精确触发器 ========================
 
--- 0. 监听移动完成，判断 follow 是否已带人跟入新房间
 XYJ.events.on("room:exits", function()
   if Combat.active and now() <= Combat.flee_grace_until then
     Combat.moved_after_flee = true
   end
 end)
 
--- 1. 忙碌中：延后 1.5s 再出招
 XYJ.reg_trigger(tempRegexTrigger("^\\( 你上一个动作还没有完成，不能(?:施用外功|念咒文|施用内功)。\\)$", function()
   if Combat.active then Combat.busy_until = now() + 1.5 end
 end))
 
--- 2. 法术公共冷却 (no_cast)
 XYJ.reg_trigger(tempRegexTrigger("^你现在不能用魔法！$", function()
   if Combat.active then Combat.nocast_until = now() + 3.5 end
 end))
 
--- 3. 招式独立 CD & 一气化三清长冷却
 XYJ.reg_trigger(tempRegexTrigger("绝招用的太多太滥就不灵了。", function()
   if Combat.active and Combat.last_cmd then
     Combat.cd_until[Combat.last_cmd] = now() + 4.0
@@ -237,7 +332,6 @@ XYJ.reg_trigger(tempRegexTrigger("(?:只见顶上三道气出，化为三清。|
   if Combat.active then Combat.cd_until["cast sanqing"] = now() + 90 end
 end))
 
--- 4. 怪逃跑追击：开启 3.5s 保护期，跟进后重发 kill 并保持大招循环
 XYJ.reg_trigger(tempRegexTrigger("呼地往([东西南北上下里外]+)一窜就消失了。", function()
   if not Combat.active or not Combat.target then return end
   local dir_cn = matches[2]
@@ -257,9 +351,12 @@ XYJ.reg_trigger(tempRegexTrigger("呼地往([东西南北上下里外]+)一窜�
   end)
 end))
 
--- 5. 目标昏迷（补刀确保击杀）
 XYJ.reg_trigger(tempRegexTrigger("神志迷糊，脚下一个不稳，倒在地上昏了过去。", function()
-  if Combat.active then
+  if not Combat.active then return end
+  if Combat.stop_on_stun then
+    XYJ.log("OK", "[Combat] 目标已昏迷（stop_on_stun 生效，停止攻击）")
+    finish(true, "目标已昏迷")
+  else
     XYJ.log("OK", "[Combat] 目标已昏迷！")
     if Combat.kill_mode and Combat.target then
       XYJ.sender.send("kill " .. Combat.target)
@@ -267,19 +364,17 @@ XYJ.reg_trigger(tempRegexTrigger("神志迷糊，脚下一个不稳，倒在地�
   end
 end))
 
--- 6. 目标死亡 / 李靖全部 4 条降服文案 / 袁天罡死亡 / 奖励锚点
 XYJ.reg_trigger(tempRegexTrigger(
   "(?:「啪」的一声倒在地上，挣扎着抽动了几下就死了。|惨叫一声，死了。|" ..
   "只好化成股青烟附到了.+的手中。|变回原形，打了几个转，老老实实地走开了。|" ..
   "如蒙大赦，驯服地走开了。|化做一道青光，直冲云霄去了|" ..
-  "你得到了.+点武学经验和.+点潜能)",
+  "你得到了.+点武学经验和.+点潜能|你得到了.+道行和.+点潜能！)",
 function()
   if Combat.active then
     finish(true, "目标已击杀")
   end
 end))
 
--- 7. 目标不存在 / 逃遁消失（追击保护期内忽略在途指令报错）
 XYJ.reg_trigger(tempRegexTrigger("^(?:这里没有 .+|对方已经是鬼了|.+瞪了你一眼，你连忙收住了招式。)", function()
   if not Combat.active then return end
   if now() <= Combat.flee_grace_until then return end
@@ -292,12 +387,10 @@ XYJ.reg_trigger(tempRegexTrigger("(?:身子一晃，变成一股青烟散去了�
   end
 end))
 
--- 8. 安全区拦截
 XYJ.reg_trigger(tempRegexTrigger("^这里(?:不能施用外功|不准念咒文)。$", function()
   if Combat.active then finish(false, "当前处于安全区，无法战斗") end
 end))
 
--- 9. 玩家自身昏迷 / 触发逃跑
 XYJ.reg_trigger(tempRegexTrigger("^(?:你的眼前一黑，接着什么也不知道了|看来该找机会逃跑了)", function()
   if Combat.active then
     XYJ.log("WARN", "[Combat] 检测到自身昏迷或触发逃跑，立即中止战斗辅助！")
@@ -305,7 +398,6 @@ XYJ.reg_trigger(tempRegexTrigger("^(?:你的眼前一黑，接着什么也不知
   end
 end))
 
--- 10. 战中危险血线监控
 XYJ.events.on("hp:updated", function(d)
   if not Combat.active then return end
   local kee_r = (d.eff_kee > 0) and (d.kee / d.eff_kee) or 1

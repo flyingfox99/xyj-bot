@@ -3,6 +3,7 @@ local Walker = {
   last_exits = {},
   dark_warned = false,
   job = nil, -- { steps = {...}, idx = 1, cb = fn, timer = id, retries = 0, door_tried = false }
+  auto_clear_guard = true, -- 行走遇可击杀把守 NPC 时，先做 Threat 战力评估，稳杀则自动清障
 }
 
 local DIR_EXPAND = {
@@ -48,6 +49,33 @@ local function send_next_step()
 
   local step = j.steps[j.idx]
   if j.timer then killTimer(j.timer) end
+
+  -- 特殊指令：荆棘岭循环推荆棘（直到闪出道路，累了自动 exert recover）
+  if step == "@push_jingji" then
+    j.pushing = true
+    XYJ.sender.send("push jingji")
+    j.timer = XYJ.reg_timer(tempTimer(0.8, function()
+      if Walker.job == j and j.pushing then
+        send_next_step()
+      end
+    end))
+    return
+   end
+
+  -- 特殊指令：纯交互命令（不切换房间，执行后延迟推进，如 @cmd:ask chanshi about 扫塔）
+  if step:sub(1, 5) == "@cmd:" then
+    local raw_cmd = step:sub(6)
+    XYJ.sender.send(raw_cmd)
+    j.timer = XYJ.reg_timer(tempTimer(1.0, function()
+      if Walker.job == j then
+        j.idx = j.idx + 1
+        send_next_step()
+      end
+    end))
+    return
+  end
+
+  j.pushing = false
   j.timer = XYJ.reg_timer(tempTimer(5, function()
     finish_job(false, string.format("第 %d 步 (%s) 超时未收到房间反馈", j.idx, step))
   end))
@@ -71,13 +99,14 @@ end
 -- 按路径列表逐步移动，支持普通方向词或特殊动作（如 jump down）
 function Walker.walk(steps, cb)
   if type(steps) == "string" then
-    local arr = {}
-    for s in steps:gmatch("[^;]+") do
-      local t = s:gsub("^%s+", ""):gsub("%s+$", "")
-      if t ~= "" then table.insert(arr, t) end
-    end
-    steps = arr
+  local arr = {}
+  local normalized = steps:gsub("；", ","):gsub("，", ","):gsub(";", ","):gsub("|", ",")
+  for s in normalized:gmatch("[^,]+") do
+    local t = s:gsub("^%s+", ""):gsub("%s+$", "")
+    if t ~= "" then table.insert(arr, t) end
   end
+  steps = arr
+end
   if not steps or #steps == 0 then
     if cb then pcall(cb, true, "empty") end
     return
@@ -141,6 +170,103 @@ XYJ.reg_trigger(tempRegexTrigger("^你的动作还没有完成，不能移动。
   j.timer = XYJ.reg_timer(tempTimer(1.5, function()
     if Walker.job == j then send_next_step() end
   end))
+end))
+
+-- 荆棘岭推荆棘闭环
+XYJ.reg_trigger(tempRegexTrigger("(?:荆棘被推到两旁，闪出一条道路。|周围已经没有荆棘了。)", function()
+  local j = Walker.job
+  if not j or not j.pushing then return end
+  j.pushing = false
+  if j.timer then killTimer(j.timer) end
+  j.idx = j.idx + 1
+  send_next_step()
+end))
+
+XYJ.reg_trigger(tempRegexTrigger("^你太累了，歇歇吧！$", function()
+  local j = Walker.job
+  if not j or not j.pushing then return end
+  if j.timer then killTimer(j.timer) end
+  XYJ.sender.send("exert recover")
+  j.timer = XYJ.reg_timer(tempTimer(1.5, function()
+    if Walker.job == j and j.pushing then send_next_step() end
+  end))
+end))
+
+XYJ.reg_trigger(tempRegexTrigger("想用手去扯那荆棘，却扎了满手鲜血！", function()
+  local j = Walker.job
+  if j and j.pushing then
+    finish_job(false, "推荆棘需要装备兵器")
+  end
+end))
+
+-- 通用拦截检测：先查交互机关，再查守卫 NPC 并调用 XYJ.threat.can_beat()
+XYJ.reg_trigger(tempRegexTrigger("^(.+)$", function()
+  local j = Walker.job
+  if not j or j.clearing_guard or not XYJ.obstacles then return end
+  local line = matches[2]
+
+  -- A. 纯交互机关（如乌鸦先生 answer 0）
+  local inter = XYJ.obstacles.match_interactive(line)
+  if inter and not j.inter_tried then
+    j.inter_tried = true
+    if j.timer then killTimer(j.timer) end
+    XYJ.log("INFO", string.format("[Walker] 命中机关【%s】，自动执行: %s", inter.desc, inter.cmd))
+    XYJ.sender.send(inter.cmd)
+    j.timer = XYJ.reg_timer(tempTimer(inter.delay or 0.8, function()
+      if Walker.job == j then
+        j.inter_tried = false
+        send_next_step()
+      end
+    end))
+    return
+  end
+
+  -- B. 把守 NPC 拦路 -> 战力评估 -> 稳杀则清障，打不过则安全中止
+  local guards = XYJ.obstacles.match_guards(line)
+  if #guards == 0 then return end
+
+  -- 挑出本步尚未击杀的下一个守卫
+  j.killed_guards = j.killed_guards or {}
+  local target_guard = nil
+  for _, g in ipairs(guards) do
+    if not j.killed_guards[g.id] then
+      target_guard = g
+      break
+    end
+  end
+  if not target_guard then return end
+
+  if not Walker.auto_clear_guard or not XYJ.threat or not XYJ.combat then
+    finish_job(false, "被把守 NPC【" .. target_guard.name .. "】拦路")
+    return
+  end
+
+  local ok_beat, reasons = XYJ.threat.can_beat(target_guard)
+  if not ok_beat then
+    XYJ.log("WARN", string.format("[Walker] 把守 NPC【%s(%s)】战力评估未通过，拒绝强闯：", target_guard.name, target_guard.id))
+    for _, r in ipairs(reasons) do XYJ.log("WARN", "  - " .. r) end
+    finish_job(false, "守卫不可强闯: " .. target_guard.name)
+    return
+  end
+
+  -- 战力压制通过：暂停走步超时，转交战斗引擎清障，击杀后自动续走当前步
+  j.clearing_guard = true
+  if j.timer then killTimer(j.timer) end
+  XYJ.log("OK", string.format("[Walker] 战力评估通过！自动清理把守 NPC【%s(%s)】后继续通行", target_guard.name, target_guard.id))
+
+  XYJ.combat.engage(target_guard.id, { kill_mode = true, follow = false }, function(ok, reason)
+    if Walker.job ~= j then return end
+    j.clearing_guard = false
+    if ok then
+      j.killed_guards[target_guard.id] = true
+      XYJ.log("OK", "[Walker] 守卫已清除，继续通行...")
+      j.timer = XYJ.reg_timer(tempTimer(0.8, function()
+        if Walker.job == j then send_next_step() end
+      end))
+    else
+      finish_job(false, "清理守卫失败: " .. tostring(reason))
+    end
+  end)
 end))
 
 -- 不可恢复移动失败：立刻停步并告警
