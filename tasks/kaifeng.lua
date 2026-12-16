@@ -284,7 +284,7 @@ acquire_item = function(item_name, item_info, on_got)
       XYJ.sender.send("buy " .. item_info.buy_id)
       set_timer("post_buy", 1.2, function()
         if is_active() and Kaifeng.state == "BUYING" then
-          on_got(item_info.buy_id)
+          on_got(item_info.item_id or item_info.buy_id)
         end
       end)
     end)
@@ -326,6 +326,7 @@ end
 
 -- 回开封交差（ask/kill/give 进房自动结算；item 需发 give 指令）
 return_to_slot = function(give_item_id)
+  Kaifeng._inv_fallback_tried = false; Kaifeng._scanning_inv = false
   if not is_active() then return end
   clear_timers()
   local slot = SLOTS[Kaifeng.slot_idx]
@@ -400,26 +401,33 @@ exec_kill = function(npc_name, npc_info)
 end
 
 exec_give = function(npc_name, npc_info, item_name, item_info)
-  Kaifeng.plan = { kind = "give", desc = string.format("送 %s 给 %s", item_name, npc_name) }
-  acquire_item(item_name, item_info, function(item_id)
+  Kaifeng.plan = { kind = "give", item_name = item_name, desc = string.format("送 %s 给 %s", item_name, npc_name) }
+
+  local function deliver_to_npc(give_arg)
     if not is_active() then return end
     Kaifeng.state = "DOING_GIVE"
     XYJ.log("OK", string.format("[KF] [送物] 前往 %s 将【%s】送给【%s(%s)】",
       npc_info.hub, item_name, npc_name, npc_info.id))
     travel_to(npc_info.hub, npc_info.walk, function()
       if not is_active() then return end
-      XYJ.sender.send("give " .. item_id .. " to " .. npc_info.id)
+      XYJ.sender.send("give " .. give_arg .. " to " .. npc_info.id)
       set_timer("post_give_npc", 1.5, function()
         if is_active() and Kaifeng.state == "DOING_GIVE" then
           return_to_slot(nil)
         end
       end)
     end)
-  end)
+  end
+
+  if item_info.mode == "silver" then
+    deliver_to_npc("1 silver")
+  else
+    acquire_item(item_name, item_info, deliver_to_npc)
+  end
 end
 
 exec_item = function(item_name, item_info)
-  Kaifeng.plan = { kind = "item", desc = string.format("寻物 %s (%s)", item_name, item_info.mode) }
+  Kaifeng.plan = { kind = "item", item_name = item_name, desc = string.format("寻物 %s (%s)", item_name, item_info.mode) }
   acquire_item(item_name, item_info, function(item_id)
     if is_active() then return_to_slot(item_id) end
   end)
@@ -603,10 +611,17 @@ XYJ.reg_trigger(tempRegexTrigger("^(.+)$", function()
     end
   elseif slot.kind == "give" then
     local npc_name, npc_info = match_npc_in(Kaifeng.ask_buf)
-    local item_name, item_info = match_item_in(Kaifeng.ask_buf)
-    if npc_name and npc_info and item_name and item_info then
-      clear_timers()
-      exec_give(npc_name, npc_info, item_name, item_info)
+    if npc_name and npc_info then
+      if Kaifeng.ask_buf:find("银子", 1, true) then
+        clear_timers()
+        exec_give(npc_name, npc_info, "银子", { mode = "silver" })
+        return
+      end
+      local item_name, item_info = match_item_in(Kaifeng.ask_buf)
+      if item_name and item_info then
+        clear_timers()
+        exec_give(npc_name, npc_info, item_name, item_info)
+      end
     end
   elseif slot.kind == "item" then
     local item_name, item_info = match_item_in(Kaifeng.ask_buf)
@@ -673,7 +688,7 @@ XYJ.reg_trigger(tempRegexTrigger("你连忙俯身一拜，小心翼翼地站起�
   end)
 end))
 
--- 7. 买物或捐款缺钱 -> 就近去开封杨记钱庄取 50 两黄金再续跑
+-- 7. 买物或捐款缺钱 -> 开封杨记钱庄取款；交付时 ID 不匹配 -> 查背包纠偏或安全跳过
 XYJ.reg_trigger(tempRegexTrigger("(?:你身上没有这样东西。|你没有那么多的|你付不起|你的钱不够)", function()
   if not is_active() then return end
   if Kaifeng.state == "CANCEL_DONATE" then
@@ -684,6 +699,39 @@ XYJ.reg_trigger(tempRegexTrigger("(?:你身上没有这样东西。|你没有那
     clear_timers()
     local fn = Kaifeng._retry_buy
     withdraw_gold(fn)
+  elseif Kaifeng.state == "DELIVERING" then
+    clear_timers()
+    if not Kaifeng._inv_fallback_tried and Kaifeng.plan and Kaifeng.plan.item_name then
+      Kaifeng._inv_fallback_tried = true
+      Kaifeng._scanning_inv = true
+      XYJ.log("WARN", string.format("[KF] 交付 ID 不匹配，正在扫描背包查找【%s】的真实 ID...", Kaifeng.plan.item_name))
+      XYJ.sender.send("i")
+      set_timer("inv_scan_timeout", 2.5, function()
+        Kaifeng._scanning_inv = false
+        if is_active() and Kaifeng.state == "DELIVERING" then
+          Kaifeng._inv_fallback_tried = false
+          skip_current_slot("背包中未找到对应交付物品")
+        end
+      end)
+    else
+      Kaifeng._inv_fallback_tried = false
+      skip_current_slot("交付物品失败（身上没有对应物品）")
+    end
+  end
+end))
+
+-- 7b. 背包纠偏扫描：按中文物品名抓取真实英文 ID 并重新交付
+XYJ.reg_trigger(tempRegexTrigger("^\\s*(?:□\\s*)?(.+)\\(([A-Za-z0-9_ -]+)\\)$", function()
+  if not is_active() or not Kaifeng._scanning_inv or not Kaifeng.plan or not Kaifeng.plan.item_name then return end
+  local line_name = matches[2]
+  local real_id   = matches[3]:lower():gsub("^%s+", ""):gsub("%s+$", "")
+  if line_name:find(Kaifeng.plan.item_name, 1, true) then
+    Kaifeng._scanning_inv = false
+    clear_timers()
+    local slot = SLOTS[Kaifeng.slot_idx]
+    Kaifeng._deliver_item_id = real_id
+    XYJ.log("OK", string.format("[KF] 背包定位成功：%s -> %s，重新交付", Kaifeng.plan.item_name, real_id))
+    XYJ.sender.send("give " .. real_id .. " to " .. slot.npc)
   end
 end))
 
