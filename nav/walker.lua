@@ -2,6 +2,7 @@
 local Walker = {
   last_exits = {},
   dark_warned = false,
+  last_room = nil,
   job = nil, -- { steps = {...}, idx = 1, cb = fn, timer = id, retries = 0, door_tried = false }
   auto_clear_guard = true, -- 行走遇可击杀把守 NPC 时，先做 Threat 战力评估，稳杀则自动清障
 }
@@ -204,6 +205,11 @@ XYJ.reg_trigger(tempRegexTrigger("^(.+)$", function()
   local j = Walker.job
   if not j or j.clearing_guard or not XYJ.obstacles then return end
   local line = matches[2]
+
+-- 实时捕获当前房间精确路径（如：金光寺东街 - /d/qujing/jisaiguo/east2）
+XYJ.reg_trigger(tempRegexTrigger("^.+\\s+-\\s+(/d/\\S+)\\s*$", function()
+  Walker.last_room = matches[2]:gsub("%.c$", "")
+end))
 
   -- A. 纯交互机关（如乌鸦先生 answer 0）
   local inter = XYJ.obstacles.match_interactive(line)

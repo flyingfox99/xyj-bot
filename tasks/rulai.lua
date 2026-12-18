@@ -1,5 +1,5 @@
 -- ~/xyj-bot/tasks/rulai.lua
--- 灵山如来任务模块（#rulai [loop|cancel|chan|stop]）
+-- 灵山如来任务模块（#rulai [loop|cancel|chan|stop]，已接入随机落点自动归位）
 local Rulai = {
   state         = "IDLE", -- IDLE / TO_DAXIONG / ASKING / LEAVE_DAXIONG / TO_REGION / SEARCH / FIGHT / PERSUADE / DELIVER / TO_CHAN / ZUOCHAN / RECOVER
   loop_mode     = false,
@@ -222,19 +222,16 @@ start_search = function()
   Rulai.search_steps = 0
   Rulai.last_dir = nil
 
-  local reg = XYJ.regions and XYJ.regions.get(Rulai.target.region) or nil
-  if reg and reg.patrol and #reg.patrol > 0 then
-    XYJ.log("INFO", string.format("[Rulai] 启动【%s】精准界内巡逻（共 %d 步），寻找 %s...",
-      Rulai.target.region, #reg.patrol, Rulai.target.id))
-    XYJ.walker.walk(reg.patrol, function(ok, reason)
-      if not is_active() or Rulai.state ~= "SEARCH" then return end
-      if ok then
-        XYJ.log("WARN", string.format("[Rulai] 已巡逻完【%s】未见 %s，请手动寻找或 #rulai cancel",
-          Rulai.target.region, Rulai.target.id))
-      else
-        XYJ.log("WARN", "[Rulai] 巡逻中断 (" .. tostring(reason) .. ")，保持遇怪侦测")
-      end
-    end)
+  -- 优先使用统一巡逻入口（自动处理随机落点归位 + 锚点安全 DFS 巡逻）
+  if XYJ.regions and XYJ.regions.start_patrol(Rulai.target.region, function(ok, reason)
+    if not is_active() or Rulai.state ~= "SEARCH" then return end
+    if ok then
+      XYJ.log("WARN", string.format("[Rulai] 已巡逻完【%s】未见 %s，请手动寻找或 #rulai cancel",
+        Rulai.target.region, Rulai.target.id))
+    else
+      XYJ.log("WARN", "[Rulai] 巡逻中断 (" .. tostring(reason) .. ")，保持遇怪侦测")
+    end
+  end) then
     return
   end
 

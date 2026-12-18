@@ -77,27 +77,29 @@ end
 
 -- 加载核心基座与 Phase 1 模块
 -- 加载核心基座、互斥锁与导航模块
-XYJ.events   = XYJ.load("core/events.lua")
-XYJ.FSM      = XYJ.load("core/fsm.lua")
-XYJ.sender   = XYJ.load("core/sender.lua")
-XYJ.help     = XYJ.load("core/help.lua")
-XYJ.runner   = XYJ.load("core/runner.lua")
-XYJ.status   = XYJ.load("core/status.lua")
-XYJ.skills   = XYJ.load("core/skills.lua")
-XYJ.recovery = XYJ.load("core/recovery.lua")
-XYJ.obstacles = XYJ.load("nav/obstacles.lua")
-XYJ.walker   = XYJ.load("nav/walker.lua")
-XYJ.fly      = XYJ.load("nav/fly.lua")
-XYJ.baihua   = XYJ.load("tasks/baihua.lua")
-XYJ.combat   = XYJ.load("combat/engine.lua")
-XYJ.mieyao   = XYJ.load("tasks/mieyao.lua")
-XYJ.regions  = XYJ.load("nav/regions.lua")
-XYJ.ui       = XYJ.load("ui/panel.lua")
-XYJ.threat   = XYJ.load("core/threat.lua")
-XYJ.menpai   = XYJ.load("tasks/menpai.lua")
-XYJ.rulai    = XYJ.load("tasks/rulai.lua")
-XYJ.kf_db   = XYJ.load("nav/kf_db.lua")
-XYJ.kaifeng = XYJ.load("tasks/kaifeng.lua")
+XYJ.events     = XYJ.load("core/events.lua")
+XYJ.FSM        = XYJ.load("core/fsm.lua")
+XYJ.sender     = XYJ.load("core/sender.lua")
+XYJ.help       = XYJ.load("core/help.lua")
+XYJ.runner     = XYJ.load("core/runner.lua")
+XYJ.status     = XYJ.load("core/status.lua")
+XYJ.skills     = XYJ.load("core/skills.lua")
+XYJ.recovery   = XYJ.load("core/recovery.lua")
+XYJ.obstacles  = XYJ.load("nav/obstacles.lua")
+XYJ.walker     = XYJ.load("nav/walker.lua")
+XYJ.fly        = XYJ.load("nav/fly.lua")
+XYJ.baihua     = XYJ.load("tasks/baihua.lua")
+XYJ.combat     = XYJ.load("combat/engine.lua")
+XYJ.mieyao     = XYJ.load("tasks/mieyao.lua")
+XYJ.fly_homing = XYJ.load("nav/fly_homing.lua")
+XYJ.regions    = XYJ.load("nav/regions.lua")
+XYJ.train      = XYJ.load("tasks/train.lua")
+XYJ.threat     = XYJ.load("core/threat.lua")
+XYJ.menpai     = XYJ.load("tasks/menpai.lua")
+XYJ.rulai      = XYJ.load("tasks/rulai.lua")
+XYJ.kf_db      = XYJ.load("nav/kf_db.lua")
+XYJ.kaifeng    = XYJ.load("tasks/kaifeng.lua")
+XYJ.ui         = XYJ.load("ui/panel.lua")
 
 -- 全局急停：清空发包队列、停恢复、广播停机事件
 function XYJ.stop_all(reason)
@@ -224,6 +226,50 @@ XYJ.reg_alias(tempAlias("^#kf(?:\\s+(\\S+))?$", function()
   end
 end))
 
+-- 打坐：#dz [目标内力上限|stop]
+XYJ.reg_alias(tempAlias("^#dz(?:\\s+(\\S+))?$", function()
+  local arg = matches[2] and matches[2]:lower() or ""
+  if arg == "stop" then XYJ.train.stop() else XYJ.train.start_dz(arg) end
+end))
+
+-- 冥思：#ms [目标法力上限|stop]
+XYJ.reg_alias(tempAlias("^#ms(?:\\s+(\\S+))?$", function()
+  local arg = matches[2] and matches[2]:lower() or ""
+  if arg == "stop" then XYJ.train.stop() else XYJ.train.start_ms(arg) end
+end))
+
+-- 读书：#read <书ID> [目标等级] / #read stop
+XYJ.reg_alias(tempAlias("^#read\\s+(\\S+)(?:\\s+(\\d+))?$", function()
+  if matches[2]:lower() == "stop" then
+    XYJ.train.stop()
+  else
+    XYJ.train.start_read(matches[2], matches[3])
+  end
+end))
+
+-- 向师父学艺：#learn <师父ID> <技能:目标级,...> / #learn stop
+XYJ.reg_alias(tempAlias("^#learn\\s+(\\S+)(?:\\s+(.+))?$", function()
+  if matches[2]:lower() == "stop" then
+    XYJ.train.stop()
+  else
+    XYJ.train.start_learn(matches[2], matches[3])
+  end
+end))
+
+  -- 修炼配置：#train chunk <数值|auto> | #train sleep <去程路径[|回程]|show|off>
+  XYJ.reg_alias(tempAlias("^#train\\s+(\\S+)(?:\\s+(.+))?$", function()
+    local sub = matches[2]:lower()
+    local arg = matches[3]
+    if sub == "chunk" then
+      XYJ.train.set_chunk(arg)
+    elseif sub == "sleep" then
+      XYJ.train.set_sleep(arg)
+    else
+      XYJ.log("INFO", "[Train] 用法：#train chunk <数值|auto> | #train sleep <去程[|回程]|show|off>")
+    end
+  end))
+
+
 -- 注册当前与规划指令说明
 XYJ.help.register("core",   "#help [分类]",   "查看指令帮助（分类: core/assist/nav/combat/task）", true)
 XYJ.help.register("core",   "#reload",        "热重载全部外置 Lua 脚本（不掉线）", true)
@@ -237,21 +283,26 @@ XYJ.help.register("core",   "#ui", "显示或隐藏右侧状态与任务信息�
 XYJ.help.register("assist", "#rec",           "一键自动疗伤/回血/打坐/冥思至满状态", true)
 XYJ.help.register("assist", "#rec stop",      "手动停止自动恢复", true)
 
-XYJ.help.register("nav",  "#fly <地名>",  "校验状态并飞行到指定枢纽", true)
-XYJ.help.register("nav",  "#back",        "安全返回长安中心复位", true)
-XYJ.help.register("nav",  "#walk <路径|stop>", "按分号分隔路径自动步进（支持开门/机关/清障）", true)
-XYJ.help.register("nav",  "#patrol <区域名>",  "原地测试指定区域的巡逻与机关路径", true)
+XYJ.help.register("nav",    "#fly <地名>",  "校验状态并飞行到指定枢纽", true)
+XYJ.help.register("nav",    "#back",        "安全返回长安中心复位", true)
+XYJ.help.register("nav",    "#walk <路径|stop>", "按分号分隔路径自动步进（支持开门/机关/清障）", true)
+XYJ.help.register("nav",    "#patrol <区域名>",  "原地测试指定区域的巡逻与机关路径", true)
 
 XYJ.help.register("combat", "#fight [目标]",  "按可用招式表半自动辅助施法/出招", true)
+XYJ.help.register("combat", "#combo [set 招式1;招式2|auto]", "查看或自定义战斗连招顺序（自动保存）", true)
 
+XYJ.help.register("task",   "#dz [目标上限|stop]", "自动打坐提升内力（自适应永动/回血）", true)
+XYJ.help.register("task",   "#ms [目标上限|stop]", "自动冥思提升法力（自适应永动/睡眠）", true)
+XYJ.help.register("task",   "#read <书ID> [目标级]", "循环读书（自动 exert/dazuo/sleep 续航）", true)
+XYJ.help.register("task",   "#learn <师父ID> <技能:级,...>", "循环向师父学艺（支持多技能队列）", true)
 XYJ.help.register("task",   "#baihua go",     "自动飞蓬莱过红颜洞并跳入百花谷", true)
 XYJ.help.register("task",   "#baihua [loop]", "百花谷吃花（默认单次，加 loop 循环，#baihua stop 停）", true)
 XYJ.help.register("task",   "#ytg [loop]",    "袁天罡灭妖任务（单次/循环）", true)
 XYJ.help.register("task",   "#lijing [loop]", "李靖任务（单次/循环）", true)
 XYJ.help.register("task",   "#mp [loop]",     "门派任务（单次/循环）", true)
 XYJ.help.register("task",   "#rulai [loop]",  "如来任务（单次/循环）", true)
-XYJ.help.register("task", "#kf [loop|reward|cancel|stop]", "开封府买物 Quest / 三心宫洗牌 / 皇宫请赏", true)
+XYJ.help.register("task",   "#kf [loop|reward|cancel|stop]", "开封府买物 Quest / 三心宫洗牌 / 皇宫请赏", true)
+XYJ.help.register("task",   "#train sleep/chunk ...", "设置门派睡房往返路径 / 单次打坐冥思步长", true)
 
-XYJ.help.register("combat", "#combo [set 招式1;招式2|auto]", "查看或自定义战斗连招顺序（自动保存）", true)
 
 XYJ.log("OK", "XYJ Bot v0.2.1 加载完成 | 输入 #help 查看全部指令")

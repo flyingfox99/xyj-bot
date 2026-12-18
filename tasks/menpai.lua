@@ -1,14 +1,14 @@
 -- ~/xyj-bot/tasks/menpai.lua
--- 门派灭妖模块（#mp，支持五庄观 / 方寸山）
+-- 门派灭妖模块（#mp，支持五庄观 / 方寸山，已接入随机落点自动归位）
 local Menpai = {
-  state     = "IDLE", -- IDLE / TO_NPC / ASKING / TO_REGION / SEARCH / FIGHT / RECOVER / WAIT_CD / CANCELING
-  sect_key  = nil,    -- "wzg" | "fc"
-  loop_mode = false,
-  target    = nil,    -- { name = "...", id = "...", region = "..." }
-  timers    = {},
+  state        = "IDLE", -- IDLE / TO_NPC / ASKING / TO_REGION / SEARCH / FIGHT / RECOVER / WAIT_CD / CANCELING
+  sect_key     = nil,    -- "wzg" | "fc"
+  loop_mode    = false,
+  target       = nil,    -- { name = "...", id = "...", region = "..." }
+  timers       = {},
   search_steps = 0,
   last_dir     = nil,
-  stats     = { killed = 0, canceled = 0 },
+  stats        = { killed = 0, canceled = 0 },
   cfg = {
     max_search_steps = 45,
     search_step_sec  = 1.6,
@@ -144,7 +144,6 @@ goto_region = function()
   Menpai.state = "TO_REGION"
   XYJ.log("INFO", string.format("[MP] 目标【%s(%s)】位于【%s】-> fly %s", t.name, t.id, t.region, reg.hub))
 
-  -- 师门大殿多为室内，先尝试走一步或直接 fly；若 fly 提示室内失败由回调告警
   XYJ.fly.go(reg.hub, function(ok, reason)
     if not is_active() then return end
     if not ok then
@@ -176,19 +175,16 @@ start_search = function()
   Menpai.search_steps = 0
   Menpai.last_dir = nil
 
-  local reg = XYJ.regions and XYJ.regions.get(Menpai.target.region) or nil
-  if reg and reg.patrol and #reg.patrol > 0 then
-    XYJ.log("INFO", string.format("[MP] 启动【%s】精准界内巡逻（共 %d 步），寻找 %s...",
-      Menpai.target.region, #reg.patrol, Menpai.target.id))
-    XYJ.walker.walk(reg.patrol, function(ok, reason)
-      if not is_active() or Menpai.state ~= "SEARCH" then return end
-      if ok then
-        XYJ.log("WARN", string.format("[MP] 已巡逻完【%s】未见 %s，请手动寻找或 #mp cancel",
-          Menpai.target.region, Menpai.target.id))
-      else
-        XYJ.log("WARN", "[MP] 巡逻中断 (" .. tostring(reason) .. ")，保持遇怪侦测")
-      end
-    end)
+  -- 优先使用统一巡逻入口（自动处理随机落点归位 + 锚点安全 DFS 巡逻）
+  if XYJ.regions and XYJ.regions.start_patrol(Menpai.target.region, function(ok, reason)
+    if not is_active() or Menpai.state ~= "SEARCH" then return end
+    if ok then
+      XYJ.log("WARN", string.format("[MP] 已巡逻完【%s】未见 %s，请手动寻找或 #mp cancel",
+        Menpai.target.region, Menpai.target.id))
+    else
+      XYJ.log("WARN", "[MP] 巡逻中断 (" .. tostring(reason) .. ")，保持遇怪侦测")
+    end
+  end) then
     return
   end
 
@@ -329,7 +325,6 @@ XYJ.reg_trigger(tempRegexTrigger("([^：:\\s]+)\\(([A-Za-z0-9_]+'s [A-Za-z0-9_ -
     id     = matches[3]:lower():gsub("^%s+", ""):gsub("%s+$", ""),
     region = matches[4]:gsub("^%s+", ""):gsub("%s+$", ""),
   }
-  -- 镇元大仙/云阳真人在大殿内，走出室外一步再起飞（可选保护，先直接尝试 fly）
   goto_region()
 end))
 

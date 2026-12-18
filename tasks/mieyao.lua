@@ -1,13 +1,14 @@
 -- ~/xyj-bot/tasks/mieyao.lua
+-- 袁天罡 / 李靖灭妖模块（已接入随机落点自动归位 + 精准界内巡逻）
 local Mieyao = {
-  state     = "IDLE", -- IDLE / TO_NPC / ASKING / TO_REGION / SEARCH / FIGHT / RECOVER / WAIT_CD / CANCELING
-  profile   = nil,    -- "ytg" or "lijing"
-  loop_mode = false,
-  target    = nil,    -- { name = "...", id = "...", region = "..." }
-  timers    = {},
+  state        = "IDLE", -- IDLE / TO_NPC / ASKING / TO_REGION / SEARCH / FIGHT / RECOVER / WAIT_CD / CANCELING
+  profile      = nil,    -- "ytg" or "lijing"
+  loop_mode    = false,
+  target       = nil,    -- { name = "...", id = "...", region = "..." }
+  timers       = {},
   search_steps = 0,
   last_dir     = nil,
-  stats     = { killed = 0, canceled = 0 },
+  stats        = { killed = 0, canceled = 0 },
   cfg = {
     max_search_steps = 45,  -- 单区域自动搜图上限，超出暂停交由人工
     search_step_sec  = 1.6, -- 搜图步进间隔
@@ -37,9 +38,6 @@ local PROFILES = {
     cooldown    = 90,
   },
 }
-
-
-
 
 local OPPOSITE = {
   north = "south", south = "north", east = "west", west = "east",
@@ -161,7 +159,6 @@ goto_region = function()
       XYJ.runner.release("飞往区域失败")
       return
     end
-    -- 先走精确进区路径（如长安城西：5 步向西出城门）
     if reg.entry and #reg.entry > 0 then
       XYJ.log("INFO", string.format("[Mieyao] 正在沿固定路径进入【%s】(%d 步)...", t.region, #reg.entry))
       XYJ.walker.walk(reg.entry, function(ok2, r2)
@@ -186,27 +183,22 @@ start_search = function()
   Mieyao.state = "SEARCH"
   Mieyao.search_steps = 0
   Mieyao.last_dir = nil
-  local empty_exits = 0
 
-  local reg = XYJ.regions and XYJ.regions.get(Mieyao.target.region) or nil
-
-  -- 优先使用源码级纯区内 DFS 巡逻表（绝不跨区、绝不进 /d/wiz/）
-  if reg and reg.patrol and #reg.patrol > 0 then
-    XYJ.log("INFO", string.format("[Mieyao] 启动【%s】精准界内巡逻（共 %d 步），寻找 %s...",
-      Mieyao.target.region, #reg.patrol, Mieyao.target.id))
-    XYJ.walker.walk(reg.patrol, function(ok, reason)
-      if not is_active() or Mieyao.state ~= "SEARCH" then return end
-      if ok then
-        XYJ.log("WARN", string.format("[Mieyao] 已巡逻完【%s】公共区域未见 %s（可能在门禁/偏僻房），请手动寻找或 #%s cancel",
-          Mieyao.target.region, Mieyao.target.id, Mieyao.profile))
-      else
-        XYJ.log("WARN", "[Mieyao] 巡逻中断 (" .. tostring(reason) .. ")，保持遇怪侦测，请人工接管")
-      end
-    end)
+  -- 优先使用统一巡逻入口（自动处理随机落点归位 + 锚点安全 DFS 巡逻）
+  if XYJ.regions and XYJ.regions.start_patrol(Mieyao.target.region, function(ok, reason)
+    if not is_active() or Mieyao.state ~= "SEARCH" then return end
+    if ok then
+      XYJ.log("WARN", string.format("[Mieyao] 已巡逻完【%s】公共区域未见 %s（可能在门禁/偏僻房），请手动寻找或 #%s cancel",
+        Mieyao.target.region, Mieyao.target.id, Mieyao.profile))
+    else
+      XYJ.log("WARN", "[Mieyao] 巡逻中断 (" .. tostring(reason) .. ")，保持遇怪侦测，请人工接管")
+    end
+  end) then
     return
   end
 
   -- 兜底：尚未建巡逻表的直飞区域，采用受控防回头搜索 + 无出口熔断
+  local empty_exits = 0
   XYJ.log("INFO", string.format("[Mieyao] 开始在【%s】受控搜寻 %s（最多 %d 步）",
     Mieyao.target.region, Mieyao.target.id, Mieyao.cfg.max_search_steps))
 
@@ -249,27 +241,19 @@ start_search = function()
 end
 
 engage_target = function()
-XYJ.combat.engage(t.id, { kill_mode = true, follow = true }, function(ok, reason)
-  if not is_active() or Mieyao.state ~= "FIGHT" then return end
-  if ok then
-    set_timer("post_kill_rec", 1.2, function()
-      if Mieyao.state == "FIGHT" then enter_recover() end
-    end)
-  else
-    XYJ.log("WARN", "[Mieyao] 战斗中止 (" .. tostring(reason) .. ")，已暂停交还人工")
-    XYJ.runner.release("战斗中止: " .. tostring(reason))
-  end
-end)
+  if not is_active() or not Mieyao.target or Mieyao.state == "FIGHT" then return end
+  clear_timers()
+  XYJ.sender.clear()
+  if XYJ.walker then XYJ.walker.stop() end
 
   Mieyao.state = "FIGHT"
   local t = Mieyao.target
   XYJ.log("OK", string.format("[Mieyao] 锁定目标 %s(%s)！转交战斗引擎开杀", t.name, t.id))
 
   XYJ.combat.engage(t.id, { kill_mode = true, follow = true }, function(ok, reason)
-    if not is_active() then return end
+    if not is_active() or Mieyao.state ~= "FIGHT" then return end
     if ok then
-      -- 击杀后若奖励触发器未先接管，1.5s 后兜底进入恢复
-      set_timer("post_kill_rec", 1.5, function()
+      set_timer("post_kill_rec", 1.2, function()
         if Mieyao.state == "FIGHT" then enter_recover() end
       end)
     else
@@ -347,7 +331,6 @@ function Mieyao.stop()
   end
 end
 
--- 辅助：手动触发重新搜索当前已接目标（适合人工干预后继续）
 function Mieyao.resume_search()
   if not is_active() or not Mieyao.target then
     XYJ.log("WARN", "[Mieyao] 当前无进行中的灭妖目标")
@@ -431,7 +414,7 @@ XYJ.reg_trigger(tempRegexTrigger("^  .+\\(([A-Za-z0-9_ -]+)\\)", function()
   end
 end))
 
--- 触发器 8（击杀结算奖励）改为：
+-- 8. 击杀结算奖励
 XYJ.reg_trigger(tempRegexTrigger("你得到了(.+)点武学经验和(.+)点潜能(?:、(.+)道行)?[!！]", function()
   if not is_active() then return end
   Mieyao.state = "RECOVER"

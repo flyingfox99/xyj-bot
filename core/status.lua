@@ -126,6 +126,15 @@ XYJ.reg_trigger(tempRegexTrigger(
   end
 ))
 
+-- 解析角色名与英文 ID（兼容行首空格与全角空格，如：你现在的职称：五庄观大罗真仙 天山来客(Efox)）
+XYJ.reg_trigger(tempRegexTrigger("你现在的职称：(.+?)\\(([A-Za-z0-9_]+)\\)", function()
+  local raw = matches[2]:gsub(" ", " "):gsub("^%s+", ""):gsub("%s+\$", "")
+  Status.data.name = raw:match("([^%s]+)\$") or raw
+  Status.data.id   = matches[3]:lower()
+  Status.data.updated_at = os.time()
+  if XYJ.ui and XYJ.ui.refresh then XYJ.ui.refresh() end
+end))
+
 -- 计算去除 <color> 标签后的 UTF-8 视觉宽度（ASCII 计 1，中文等宽字符计 2）
 local function vis_width(s)
   local plain = s:gsub("<[^>]+>", "")
