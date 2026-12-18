@@ -4,6 +4,7 @@ local Mieyao = {
   state        = "IDLE", -- IDLE / TO_NPC / ASKING / TO_REGION / SEARCH / FIGHT / RECOVER / WAIT_CD / CANCELING
   profile      = nil,    -- "ytg" or "lijing"
   loop_mode    = false,
+  round_settled = false,
   target       = nil,    -- { name = "...", id = "...", region = "..." }
   timers       = {},
   search_steps = 0,
@@ -247,20 +248,38 @@ engage_target = function()
   if XYJ.walker then XYJ.walker.stop() end
 
   Mieyao.state = "FIGHT"
+  Mieyao.round_settled = false
   local t = Mieyao.target
   XYJ.log("OK", string.format("[Mieyao] 锁定目标 %s(%s)！转交战斗引擎开杀", t.name, t.id))
 
   XYJ.combat.engage(t.id, { kill_mode = true, follow = true }, function(ok, reason)
-    if not is_active() or Mieyao.state ~= "FIGHT" then return end
+    if not is_active() then return end
     if ok then
-      set_timer("post_kill_rec", 1.2, function()
-        if Mieyao.state == "FIGHT" then enter_recover() end
-      end)
+      if not Mieyao.round_settled and Mieyao.state == "FIGHT" then
+        Mieyao.round_settled = true
+        set_timer("post_kill_rec", 1.0, function()
+          if is_active() and Mieyao.state == "FIGHT" then enter_recover() end
+        end)
+      end
     else
+      if Mieyao.state ~= "FIGHT" then return end
       XYJ.log("WARN", "[Mieyao] 战斗中止 (" .. tostring(reason) .. ")，已暂停交还人工")
       XYJ.runner.release("战斗中止: " .. tostring(reason))
     end
   end)
+end
+
+-- 允许在 SEARCH/TO_REGION 人工寻到怪后执行 #fight 接管战斗而不打断 #lijing loop
+function Mieyao.manual_engage(target_id)
+  if not is_active() then return false end
+  if Mieyao.state ~= "SEARCH" and Mieyao.state ~= "TO_REGION" then return false end
+  if not Mieyao.target then
+    Mieyao.target = { name = target_id or "目标", id = (target_id or ""):lower() }
+  elseif target_id and target_id ~= "" then
+    Mieyao.target.id = target_id:lower()
+  end
+  engage_target()
+  return true
 end
 
 enter_recover = function()
@@ -414,9 +433,11 @@ XYJ.reg_trigger(tempRegexTrigger("^  .+\\(([A-Za-z0-9_ -]+)\\)", function()
   end
 end))
 
--- 8. 击杀结算奖励
+-- 8. 击杀结算奖励（不依赖黄金文案，与 combat 回调双保险驱动下一轮）
 XYJ.reg_trigger(tempRegexTrigger("你得到了(.+)点武学经验和(.+)点潜能(?:、(.+)道行)?[!！]", function()
   if not is_active() then return end
+  if Mieyao.state ~= "FIGHT" and Mieyao.state ~= "SEARCH" then return end
+  Mieyao.round_settled = true
   Mieyao.state = "RECOVER"
   if XYJ.combat and XYJ.combat.active then XYJ.combat.stop("任务已结算") end
   Mieyao.stats.killed = Mieyao.stats.killed + 1

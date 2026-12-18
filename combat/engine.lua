@@ -293,6 +293,10 @@ function Combat.engage(target_id, opts, cb)
 end
 
 function Combat.start(target_id)
+  -- 若当前正在运行灭妖循环且处于寻怪阶段，直接并入灭妖战斗链路，不抢占关闭 #lijing loop
+  if XYJ.mieyao and XYJ.mieyao.manual_engage and XYJ.mieyao.manual_engage(target_id) then
+    return
+  end
   XYJ.runner.acquire("fight", function(reason)
     if Combat.active then
       Combat.standalone = false
