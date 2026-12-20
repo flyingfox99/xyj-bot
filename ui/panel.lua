@@ -185,27 +185,27 @@ function Panel.build()
   }, root))
   bg:setStyleSheet("background-color: #0f172a; border-left: 2px solid #334155;")
 
-  -- 1. 顶部角色档案栏 (y: 10..62, h: 52)
-  local header = track(make_card(root, pfx .. "hdr", 10, 52, "AlignVCenter | AlignLeft", "6px 10px"))
+  -- 1. 顶部角色档案栏 (y: 10..82, h: 72，留足 macOS 中文字体双行上下余量)
+  local header = track(make_card(root, pfx .. "hdr", 10, 72, "AlignVCenter | AlignLeft", "6px 10px"))
 
-  -- 2. 四维进度条 (y: 70..200, 4x28px + 6px 间距)
-  local g_kee   = track(make_gauge(root, pfx .. "kee",   70,  "#dc2626", "#3f1d1d"))
-  local g_sen   = track(make_gauge(root, pfx .. "sen",   104, "#0284c7", "#0c2a42"))
-  local g_force = track(make_gauge(root, pfx .. "force", 138, "#d97706", "#422006"))
-  local g_mana  = track(make_gauge(root, pfx .. "mana",  172, "#7c3aed", "#2e1065"))
+  -- 2. 四维进度条 (y: 90..220, 4x28px + 6px 间距)
+  local g_kee   = track(make_gauge(root, pfx .. "kee",   90,  "#dc2626", "#3f1d1d"))
+  local g_sen   = track(make_gauge(root, pfx .. "sen",   124, "#0284c7", "#0c2a42"))
+  local g_force = track(make_gauge(root, pfx .. "force", 158, "#d97706", "#422006"))
+  local g_mana  = track(make_gauge(root, pfx .. "mana",  192, "#7c3aed", "#2e1065"))
 
-  -- 3. 食水状态条 (y: 208..244, h: 36)
-  local food_box = track(make_card(root, pfx .. "food", 208, 36, "AlignVCenter | AlignLeft", "4px 10px"))
+  -- 3. 食水与潜能状态条 (y: 228..266, h: 38)
+  local food_box = track(make_card(root, pfx .. "food", 228, 38, "AlignVCenter | AlignLeft", "5px 10px"))
 
-  -- 4. 活动任务聚焦卡片 (y: 252..412, h: 160)
-  local task_box = track(make_card(root, pfx .. "task", 252, 160, "AlignTop | AlignLeft", "9px 11px"))
+  -- 4. 活动任务聚焦卡片 (y: 274..422, h: 148)
+  local task_box = track(make_card(root, pfx .. "task", 274, 148, "AlignTop | AlignLeft", "8px 11px"))
 
-  -- 5. 全模块累计战绩简栏 (y: 420..494, h: 74)
-  local stats_box = track(make_card(root, pfx .. "stats", 420, 74, "AlignVCenter | AlignLeft", "6px 10px"))
+  -- 5. 全模块累计战绩简栏 (y: 430..504, h: 74)
+  local stats_box = track(make_card(root, pfx .. "stats", 430, 74, "AlignVCenter | AlignLeft", "6px 10px"))
 
-  -- 6. 快捷操作按钮网格 (4 行 × 3 列 = 12 键, y: 504..658, 每键 108×34px, 间距 6px)
+  -- 6. 快捷操作按钮网格 (4 行 × 3 列 = 12 键, y: 514..668, 每键 108×34px, 间距 6px)
   local col_x = { 12, 126, 240 }
-  local row_y = { 504, 544, 584, 624 }
+  local row_y = { 514, 554, 594, 634 }
   local btn_w = 108
 
   local buttons = {
@@ -418,7 +418,7 @@ local function build_task_html()
   local ft = html_escape(trunc_utf8(tostring(foot_txt), 34))
 
   return string.format(
-    "<div style='line-height:146%%;'>" ..
+    "<div style='margin:0; padding:0; line-height:142%%;'>" ..
     "<span style='color:%s; font-size:15px; font-weight:700;'>● %s</span><br>" ..
     "<span style='font-size:13px;'>" ..
     "<span style='color:#94a3b8;'>%s：</span><span style='color:#7dd3fc;'>%s</span><br>" ..
@@ -445,7 +445,7 @@ local function build_stats_html()
   local c_bh   = (XYJ.baihua   and XYJ.baihua.stats   and XYJ.baihua.stats.eaten)  or 0
 
   return string.format(
-    "<div style='line-height:152%%; font-size:13px;'>" ..
+    "<div style='margin:0; padding:0; line-height:150%%; font-size:13px;'>" ..
     "<span style='color:#94a3b8;'>累计战绩</span>&nbsp;&nbsp;" ..
     "<span style='color:#cbd5e1;'>灭妖 <b style='color:#38bdf8;'>%d</b></span>&nbsp;&nbsp;" ..
     "<span style='color:#cbd5e1;'>师门 <b style='color:#c084fc;'>%d</b></span>&nbsp;&nbsp;" ..
@@ -483,7 +483,7 @@ function Panel.refresh()
   local family     = (d.family and d.family ~= "") and d.family or "-"
 
   w.header:echo(string.format(
-    "<div style='line-height:135%%;'>" ..
+    "<div style='margin:0; padding:0; line-height:145%%;'>" ..
     "<span style='color:%s; font-size:16px; font-weight:700;'>%s</span>" ..
     "<span style='color:#94a3b8; font-size:12px;'>%s</span>&nbsp;&nbsp;%s<br>" ..
     "<span style='color:#cbd5e1; font-size:12px;'>门派：<b style='color:#e2e8f0;'>%s</b>" ..
