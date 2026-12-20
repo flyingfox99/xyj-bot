@@ -38,11 +38,13 @@ local CN_DIR = {
   ["西上"] = "westup", ["西下"] = "westdown",
 }
 
-local COMBO_FILE = getMudletHomeDir() .. "/xyj_combat_combo.lua"
+local COMBO_FILE = ((type(getMudletHomeDir) == "function" and getMudletHomeDir() or (_G.XYJ_ROOT or ".")):gsub("\\", "/"):gsub("/+$", "")) .. "/xyj_combat_combo.lua"
 
 local SELF_PREFIXES = {
   "exert ", "cast sanqing", "cast hufa", "cast jingang",
-  "cast tudun", "cast escape", "cast shuidun", "cast fenshen",
+  "cast invocation", "cast lianhua", "cast yinshen", "cast townportal",
+  "cast suliao", "cast tudun", "cast escape", "cast shuidun", "cast fenshen",
+  "cast qimen",
 }
 
 local function now()

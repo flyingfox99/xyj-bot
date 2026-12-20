@@ -1,9 +1,10 @@
 -- ~/xyj-bot/tasks/menpai.lua
--- 门派灭妖模块（#mp，支持五庄观 / 方寸山，已接入随机落点自动归位）
+-- 门派灭妖模块（#mp，全面适配经典 9 大门派，支持自动步出室外起飞与随机落点归位）
 local Menpai = {
-  state        = "IDLE", -- IDLE / TO_NPC / ASKING / TO_REGION / SEARCH / FIGHT / RECOVER / WAIT_CD / CANCELING
-  sect_key     = nil,    -- "wzg" | "fc"
+  state        = "IDLE", -- IDLE / TO_NPC / ASKING / LEAVE_NPC / TO_REGION / SEARCH / FIGHT / RECOVER / WAIT_CD / CANCELING
+  sect_key     = nil,    -- "wzg" | "fc" | "moon" | "putuo" | "ghost" | "dragon" | "wdd" | "xs" | "jjf"
   loop_mode    = false,
+  at_npc       = false,
   target       = nil,    -- { name = "...", id = "...", region = "..." }
   timers       = {},
   search_steps = 0,
@@ -18,16 +19,98 @@ local Menpai = {
 
 local SECTS = {
   wzg = {
-    label  = "五庄观灭妖",
-    hub    = "wuzhuang",
-    walk   = { "northup", "northup", "north", "northup", "enter", "east", "north", "westup", "up" },
-    npc_id = "zhenyuan",
+    label      = "五庄观灭妖",
+    name       = "五庄观",
+    hub        = "wuzhuang",
+    walk       = { "northup", "northup", "north", "northup", "enter", "east", "north", "westup", "up" },
+    leave_walk = {},
+    npc_id     = "zhenyuan",
+    ask_word   = "灭妖",
   },
   fc = {
-    label  = "方寸山灭妖",
-    hub    = "lingtai",
-    walk   = { "north", "north", "northup" }, -- gate 关门由 walker 自动 open north
-    npc_id = "yunyang",
+    label      = "方寸山灭妖",
+    name       = "方寸山三星洞",
+    hub        = "lingtai",
+    walk       = { "north", "north", "northup" }, -- gate 关门由 walker 自动 open north
+    leave_walk = { "southdown" }, -- 步出至 inside1 (outdoors)
+    npc_id     = "yunyang",
+    ask_word   = "灭妖",
+  },
+  moon = {
+    label      = "月宫灭妖",
+    name       = "月宫",
+    hub        = "moon",
+    walk       = { "climb tree", "up", "up", "enter", "north", "north", "north", "west", "north", "west" },
+    leave_walk = { "east", "east" }, -- 步出至 courtyard (outdoors)
+    npc_id     = "wangmu",
+    ask_word   = "灭妖",
+  },
+  putuo = {
+    label      = "南海普陀降妖",
+    name       = "南海普陀山",
+    hub        = "putuo",
+    walk       = { "north", "north" }, -- 山门关门由 walker 自动 open north
+    leave_walk = {},
+    npc_id     = "huian",
+    ask_word   = "降妖",
+  },
+  ghost = {
+    label      = "阎罗地府招魂",
+    name       = "阎罗地府",
+    hub        = nil,
+    use_cmd    = "cast townportal", -- 地府弟子传送至 /d/death/gate
+    walk       = { "north", "north", "north", "north", "north", "north", "north", "north", "north", "north", "north", "northup" },
+    leave_walk = {
+      "southdown", "south", "south", "south", "south", "south", "south", "south", "south",
+      "east", "east", "east", "south", "south", "south", "southeast", "out", "open guancai",
+    }, -- 经鬼道门 -> 棺材 -> 长安坟堆 (outdoors)
+    npc_id     = "pusa",
+    ask_word   = "招魂",
+  },
+  dragon = {
+    label      = "东海龙宫灭妖",
+    name       = "东海龙宫",
+    hub        = "changan",
+    walk       = {
+      "south", "south", "south", "south", "south", "south", "south", "south",
+      "south", "south", "south", "south", "south", "south", "south", "south",
+      "east", "east", "east", "dive",
+      "east", "east", "northeast", "east", "east", "eastup", "east", "east", "eastup", "eastup",
+    },
+    leave_walk = { "westdown", "westdown", "west", "west", "westdown", "southeast", "southeast" }, -- 步出至 girl2 (outdoors)
+    npc_id     = "longwang",
+    ask_word   = "灭妖",
+  },
+  wdd = {
+    label      = "无底洞斗佛",
+    name       = "陷空山无底洞",
+    hub        = "wudidong",
+    walk       = {
+      "southwest", "west", "south", "south", "push statue",
+      "southwest", "southup", "southup", "westup", "dive dong",
+      "north", "north", "north",
+    },
+    leave_walk = { "south", "west" }, -- 步出至 guanjia (outdoors)
+    npc_id     = "yushu",
+    ask_word   = "斗佛",
+  },
+  xs = {
+    label      = "大雪山索命",
+    name       = "大雪山",
+    hub        = "xueshan", -- 需携带 xueshan map
+    walk       = { "northup", "northup", "northup", "north", "jump shi bi", "north", "east" },
+    leave_walk = {},
+    npc_id     = "baixiang",
+    ask_word   = "索命",
+  },
+  jjf = {
+    label      = "将军府除魔",
+    name       = "将军府",
+    hub        = "changan",
+    walk       = { "east", "east", "south", "south", "south", "south" },
+    leave_walk = { "north" }, -- 步出至 front_yard2 (outdoors)
+    npc_id     = "qin",
+    ask_word   = "除魔",
   },
 }
 
@@ -69,6 +152,13 @@ local function detect_sect(override)
   local fam = XYJ.status and XYJ.status.data and XYJ.status.data.family or ""
   if fam:find("五庄", 1, true) then return "wzg" end
   if fam:find("方寸", 1, true) or fam:find("三星", 1, true) then return "fc" end
+  if fam:find("月宫", 1, true) then return "moon" end
+  if fam:find("普陀", 1, true) or fam:find("南海", 1, true) then return "putuo" end
+  if fam:find("地府", 1, true) or fam:find("阎罗", 1, true) then return "ghost" end
+  if fam:find("龙宫", 1, true) or fam:find("东海", 1, true) then return "dragon" end
+  if fam:find("无底洞", 1, true) or fam:find("陷空山", 1, true) then return "wdd" end
+  if fam:find("雪山", 1, true) then return "xs" end
+  if fam:find("将军府", 1, true) then return "jjf" end
   return nil
 end
 
@@ -77,6 +167,7 @@ local function shutdown(reason)
   local s = Menpai.sect_key and SECTS[Menpai.sect_key] or nil
   Menpai.state     = "IDLE"
   Menpai.loop_mode = false
+  Menpai.at_npc    = false
   if XYJ.fly      then XYJ.fly.cancel() end
   if XYJ.walker   then XYJ.walker.stop() end
   if XYJ.combat   and XYJ.combat.active then XYJ.combat.stop("门派模块退出") end
@@ -91,9 +182,31 @@ goto_npc = function(after_fn)
   local s = SECTS[Menpai.sect_key]
   if not s or not is_active() then return end
   clear_timers()
-  Menpai.state = "TO_NPC"
-  XYJ.log("INFO", string.format("[MP] 前往 %s 处 (fly %s)...", s.label, s.hub))
+  Menpai.state  = "TO_NPC"
+  Menpai.at_npc = false
 
+  local function walk_steps(steps)
+    XYJ.walker.walk(steps, function(ok2, r2)
+      if not is_active() then return end
+      if not ok2 then
+        XYJ.log("WARN", "[MP] 前往师门 NPC 受阻：" .. tostring(r2))
+        XYJ.runner.release("寻路受阻")
+        return
+      end
+      Menpai.at_npc = true
+      after_fn()
+    end)
+  end
+
+  if s.use_cmd then
+    XYJ.log("INFO", string.format("[MP] 前往 %s 处 (%s -> %d 步)...", s.label, s.use_cmd, #s.walk))
+    local full = { s.use_cmd }
+    for _, st in ipairs(s.walk) do table.insert(full, st) end
+    walk_steps(full)
+    return
+  end
+
+  XYJ.log("INFO", string.format("[MP] 前往 %s 处 (fly %s)...", s.label, s.hub))
   XYJ.fly.go(s.hub, function(ok, reason)
     if not is_active() then return end
     if not ok then
@@ -101,15 +214,7 @@ goto_npc = function(after_fn)
       XYJ.runner.release("飞行失败")
       return
     end
-    XYJ.walker.walk(s.walk, function(ok2, r2)
-      if not is_active() then return end
-      if not ok2 then
-        XYJ.log("WARN", "[MP] 前往师门 NPC 受阻：" .. tostring(r2))
-        XYJ.runner.release("寻路受阻")
-        return
-      end
-      after_fn()
-    end)
+    walk_steps(s.walk)
   end)
 end
 
@@ -118,8 +223,9 @@ ask_quest = function()
   if not s or not is_active() then return end
   clear_timers()
   Menpai.state = "ASKING"
-  XYJ.log("INFO", "[MP] 正在领取门派任务 -> ask " .. s.npc_id .. " about 灭妖")
-  XYJ.sender.send("ask " .. s.npc_id .. " about 灭妖")
+  local word = s.ask_word or "灭妖"
+  XYJ.log("INFO", "[MP] 正在领取门派任务 -> ask " .. s.npc_id .. " about " .. word)
+  XYJ.sender.send("ask " .. s.npc_id .. " about " .. word)
 
   set_timer("ask_timeout", 6, function()
     if Menpai.state == "ASKING" then
@@ -131,6 +237,7 @@ end
 
 goto_region = function()
   local t = Menpai.target
+  local s = SECTS[Menpai.sect_key]
   if not t or not is_active() then return end
   clear_timers()
 
@@ -141,31 +248,51 @@ goto_region = function()
     return
   end
 
-  Menpai.state = "TO_REGION"
-  XYJ.log("INFO", string.format("[MP] 目标【%s(%s)】位于【%s】-> fly %s", t.name, t.id, t.region, reg.hub))
-
-  XYJ.fly.go(reg.hub, function(ok, reason)
+  local function do_fly_to_region()
     if not is_active() then return end
-    if not ok then
-      XYJ.log("WARN", "[MP] 从师门起飞失败 (" .. tostring(reason) .. ")，请走出室外后手动 #mp 或继续寻怪")
-      XYJ.runner.release("起飞失败")
-      return
-    end
-    if reg.entry and #reg.entry > 0 then
-      XYJ.walker.walk(reg.entry, function(ok2, r2)
-        if not is_active() then return end
-        if not ok2 then
-          XYJ.log("WARN", "[MP] 进区路径受阻：" .. tostring(r2))
-          return
-        end
-        if Menpai.state == "TO_REGION" then start_search() end
-      end)
-    else
-      set_timer("post_fly_search", 0.8, function()
-        if Menpai.state == "TO_REGION" then start_search() end
-      end)
-    end
-  end)
+    Menpai.state = "TO_REGION"
+    XYJ.log("INFO", string.format("[MP] 目标【%s(%s)】位于【%s】-> fly %s", t.name, t.id, t.region, reg.hub))
+
+    XYJ.fly.go(reg.hub, function(ok, reason)
+      if not is_active() then return end
+      if not ok then
+        XYJ.log("WARN", "[MP] 从师门起飞失败 (" .. tostring(reason) .. ")，请走出室外后手动 #mp 或继续寻怪")
+        XYJ.runner.release("起飞失败")
+        return
+      end
+      if reg.entry and #reg.entry > 0 then
+        XYJ.walker.walk(reg.entry, function(ok2, r2)
+          if not is_active() then return end
+          if not ok2 then
+            XYJ.log("WARN", "[MP] 进区路径受阻：" .. tostring(r2))
+            return
+          end
+          if Menpai.state == "TO_REGION" then start_search() end
+        end)
+      else
+        set_timer("post_fly_search", 0.8, function()
+          if Menpai.state == "TO_REGION" then start_search() end
+        end)
+      end
+    end)
+  end
+
+  -- 室内师父房先沿 leave_walk 步出室外再起飞，防止室内禁飞失败
+  if Menpai.at_npc and s and s.leave_walk and #s.leave_walk > 0 then
+    Menpai.state  = "LEAVE_NPC"
+    Menpai.at_npc = false
+    XYJ.log("INFO", string.format("[MP] 先步出师门室内 (%d 步) 再起飞...", #s.leave_walk))
+    XYJ.walker.walk(s.leave_walk, function(ok, reason)
+      if not is_active() then return end
+      if not ok then
+        XYJ.log("WARN", "[MP] 步出师门受阻：" .. tostring(reason) .. "，尝试直接起飞...")
+      end
+      do_fly_to_region()
+    end)
+  else
+    Menpai.at_npc = false
+    do_fly_to_region()
+  end
 end
 
 start_search = function()
@@ -272,7 +399,7 @@ function Menpai.start(mode, sect_override)
   end
   local sk = detect_sect(sect_override)
   if not sk then
-    XYJ.log("WARN", "[MP] 当前门派暂未配置自动路径（目前支持五庄观 wzg / 方寸山 fc）")
+    XYJ.log("WARN", "[MP] 无法识别当前门派，请先 #sync 或显式指定简码 (wzg|fc|moon|putuo|ghost|dragon|wdd|xs|jjf)")
     return
   end
 

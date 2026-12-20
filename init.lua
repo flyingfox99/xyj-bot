@@ -209,18 +209,26 @@ XYJ.reg_alias(tempAlias("^#combo(?:\\s+(.+))?$", function()
   end
 end))
 
--- 门派灭妖：#mp [loop|cancel|stop|wzg|fc]
+-- 门派灭妖：#mp [loop|cancel|stop|wzg|fc|moon|putuo|ghost|dragon|wdd|xs|jjf]
+local MP_SECTS = { "wzg", "fc", "moon", "putuo", "ghost", "dragon", "wdd", "xs", "jjf" }
+local function extract_mp_sect(raw)
+  for token in raw:gmatch("%S+") do
+    for _, code in ipairs(MP_SECTS) do
+      if token == code then return code end
+    end
+  end
+  return nil
+end
+
 XYJ.reg_alias(tempAlias("^#mp(?:\\s+(.+))?$", function()
   local raw = matches[2] and matches[2]:lower() or ""
   if raw == "stop" then
     XYJ.menpai.stop()
-  elseif raw:find("cancel") then
-    local sect = raw:find("fc") and "fc" or (raw:find("wzg") and "wzg" or nil)
-    XYJ.menpai.cancel(sect)
+  elseif raw:find("cancel", 1, true) then
+    XYJ.menpai.cancel(extract_mp_sect(raw))
   else
-    local mode = raw:find("loop") and "loop" or "once"
-    local sect = raw:find("fc") and "fc" or (raw:find("wzg") and "wzg" or nil)
-    XYJ.menpai.start(mode, sect)
+    local mode = raw:find("loop", 1, true) and "loop" or "once"
+    XYJ.menpai.start(mode, extract_mp_sect(raw))
   end
 end))
 
@@ -329,7 +337,7 @@ XYJ.help.register("task",   "#baihua go",     "自动飞蓬莱过红颜洞并跳
 XYJ.help.register("task",   "#baihua [loop]", "百花谷吃花（默认单次，加 loop 循环，#baihua stop 停）", true)
 XYJ.help.register("task",   "#ytg [loop]",    "袁天罡灭妖任务（单次/循环）", true)
 XYJ.help.register("task",   "#lijing [loop]", "李靖任务（单次/循环）", true)
-XYJ.help.register("task",   "#mp [loop]",     "门派任务（单次/循环）", true)
+XYJ.help.register("task",   "#mp [loop|简码]", "经典 9 门派任务（自动识别，可选 wzg/fc/moon/putuo/ghost/dragon/wdd/xs/jjf）", true)
 XYJ.help.register("task",   "#rulai [loop]",  "如来任务（单次/循环）", true)
 XYJ.help.register("task",   "#kf [loop|reward|cancel|stop]", "开封府买物 Quest / 三心宫洗牌 / 皇宫请赏", true)
 XYJ.help.register("task",   "#train sleep/chunk ...", "设置门派睡房往返路径 / 单次打坐冥思步长", true)
