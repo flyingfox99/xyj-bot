@@ -133,6 +133,7 @@ XYJ.kaifeng    = XYJ.load("tasks/kaifeng.lua")
 XYJ.xue        = XYJ.load("tasks/xue.lua")
 XYJ.zhongkui   = XYJ.load("tasks/zhongkui.lua")
 XYJ.liandan    = XYJ.load("tasks/liandan.lua")
+XYJ.farm       = XYJ.load("tasks/farm.lua")
 XYJ.ui         = XYJ.load("ui/panel.lua")
 
 -- 全局急停：清空发包队列、停恢复、广播停机事件
@@ -307,6 +308,38 @@ XYJ.reg_alias(tempAlias("^#(?:ld|liandan)(?:\\s+(\\S+))?$", function()
   end
 end))
 
+-- 全服片区刷金卖装 & 定点刷穿戴装：#farm gold [片区] [loop [分钟]] | #farm gear <代号> | #farm list | #farm stop
+XYJ.reg_alias(tempAlias("^#farm(?:\\s+(.+))?$", function()
+  local raw = matches[2] and matches[2]:lower():gsub("^%s+", ""):gsub("%s+$", "") or ""
+  if raw == "" or raw == "list" then
+    XYJ.farm.list()
+    return
+  end
+  if raw == "stop" then
+    XYJ.farm.stop()
+    return
+  end
+  local tokens = {}
+  for tok in raw:gmatch("%S+") do table.insert(tokens, tok) end
+  if tokens[1] == "gear" then
+    XYJ.farm.start_gear(tokens[2])
+  elseif tokens[1] == "gold" then
+    local zone, loop_m, wait_m = nil, false, nil
+    for i = 2, #tokens do
+      if tokens[i] == "loop" then
+        loop_m = true
+      elseif tonumber(tokens[i]) then
+        wait_m = tonumber(tokens[i])
+      else
+        zone = tokens[i]
+      end
+    end
+    XYJ.farm.start_gold(zone, loop_m, wait_m)
+  else
+    XYJ.farm.list()
+  end
+end))
+
 -- 打坐：#dz [目标内力上限|stop]
 XYJ.reg_alias(tempAlias("^#dz(?:\\s+(\\S+))?$", function()
   local arg = matches[2] and matches[2]:lower() or ""
@@ -386,6 +419,7 @@ XYJ.help.register("task",   "#kf [loop|reward|cancel|stop]", "开封府买物 Qu
 XYJ.help.register("task",   "#xue [loop|cancel|stop]", "长安薛仁贵捉拿逃犯（需持刀/剑割头交差）", true)
 XYJ.help.register("task",   "#zk [loop|cancel|stop]", "长安钟馗捉鬼（领符巡逻按描述匹配 burn seal 交差）", true)
 XYJ.help.register("task",   "#ld [loop|stop]", "神农岛炼丹（买药锄/药圃采药/清百草仙/丹房炼丹）", true)
+XYJ.help.register("task",   "#farm [gold|gear|list|stop]", "片区刷金卖装存钱 / 定点刷极品装（#farm list 查看）", true)
 XYJ.help.register("task",   "#train sleep/chunk ...", "设置门派睡房往返路径 / 单次打坐冥思步长", true)
 
 

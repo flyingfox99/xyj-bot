@@ -247,6 +247,7 @@ local function build_hunt_html()
   if XYJ.xue      and XYJ.xue.stats      then killed = killed + (XYJ.xue.stats.done or 0) end
   if XYJ.zhongkui and XYJ.zhongkui.stats then killed = killed + (XYJ.zhongkui.stats.done or 0) end
   if XYJ.liandan  and XYJ.liandan.stats  then killed = killed + (XYJ.liandan.stats.done or 0) end
+  if XYJ.farm     and XYJ.farm.stats     then killed = killed + (XYJ.farm.stats.killed or 0) end
 
   if mod_name == "ytg" or mod_name == "lijing" then
     badge = "#38bdf8"
@@ -300,6 +301,13 @@ local function build_hunt_html()
     region  = "神农岛"
     cn_name = string.format("成丹 %d 炉 / 采药 %d 株", ld.stats.done or 0, ld.stats.herbs or 0)
     en_id   = "liandan"
+  elseif mod_name == "farm" then
+    badge = "#f59e0b"
+    local fm = XYJ.farm
+    title   = ((fm.mode == "gear") and "定点刷装" or "片区刷金") .. " · " .. tostring(fm.state)
+    region  = fm.cur_zone_key or "长安结算"
+    cn_name = (fm.cur_target and fm.cur_target.name) or string.format("累计 %d 轮", fm.stats.rounds or 0)
+    en_id   = (fm.cur_target and fm.cur_target.id) or "farm"
   elseif mod_name == "kf" then
     badge = "#ec4899"
     local kf = XYJ.kaifeng

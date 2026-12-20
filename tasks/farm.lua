@@ -1,0 +1,821 @@
+-- ~/xyj-bot/tasks/farm.lua
+-- 全服片区刷金卖装 & 定点刷穿戴装模块（#farm gold [片区] [loop [分钟]] | #farm gear <代号> | #farm list | #farm stop）
+-- 对标 xyj2026-ultimate: std/room/hockshop.c + std/room/bank.c + cmds/std/get.c
+local Farm = {
+  mode             = nil,    -- "gold" | "gear"
+  state            = "IDLE", -- IDLE / TRAVEL / CHECK_NPC / FIGHT / LOOT / LEAVE_ROOM / TO_DANGPU / SELLING / TO_BANK / SCAN_CASH / DEPOSITING / LEAVE_BANK / RECOVER / WAIT_RESET
+  loop_mode        = false,
+  reset_wait_min   = 12,
+  zone_filter      = nil,
+  plan_queue       = {},     -- 当前轮要打的目标列表
+  plan_idx         = 1,
+  cur_target       = nil,
+  cur_zone_key     = nil,
+  at_room          = false,
+  overweight       = false,
+  loot_bag         = {},     -- 本轮明确拾取的可卖战利品 ID 列表（绝不误卖玩家自带装备）
+  sell_idx         = 1,
+  cash_found       = { gold = 0, silver = 0, coin = 0 },
+  _scanning_cash   = false,
+  _npc_seen        = false,
+  timers           = {},
+  stats            = { rounds = 0, killed = 0, sold = 0, gears = 0 },
+}
+
+-- ======================== 6 大安全刷金片区（10 只肥羊，不含任何师父与任务 NPC） ========================
+-- 同一片区内按最优顺序排列，支持 direct_from[上一个target.key] 顺路串联步进
+local GOLD_ZONES = {
+  {
+    key         = "changan",
+    label       = "长安片区",
+    hub         = "changan",
+    skip_family = "将军府",
+    targets     = {
+      {
+        key        = "qin_an",
+        name       = "秦安",
+        id         = "qin an",
+        min_exp    = 60000,
+        est_gold   = 1.11,
+        walk       = { "east", "east", "south" },
+        leave_walk = { "north" }, -- 退回长安东门大街 (outdoors)，非将军府亦可通行
+        loot       = { "gold", "silver" },
+        sell_ids   = {},
+      },
+    },
+  },
+  {
+    key         = "putuo",
+    label       = "普陀片区",
+    hub         = "putuo",
+    skip_family = "南海普陀山",
+    targets     = {
+      {
+        key        = "zhangchan",
+        name       = "掌禅僧",
+        id         = "zhangchan seng",
+        min_exp    = 30000,
+        est_gold   = 1.00,
+        walk       = { "north", "west", "south" },
+        leave_walk = { "north", "east" },
+        loot       = { "gold", "silver" },
+        sell_ids   = {},
+      },
+      {
+        key        = "xingzhe",
+        name       = "游方行者",
+        id         = "xingzhe",
+        min_exp    = 180000,
+        est_gold   = 1.00,
+        walk       = { "north", "north", "east" },
+        from_prev  = { zhangchan = { "north", "east", "north", "east" } },
+        leave_walk = {}, -- outdoors
+        loot       = { "gold", "silver" },
+        sell_ids   = {},
+      },
+      {
+        key        = "shizhe",
+        name       = "净瓶使者",
+        id         = "shizhe",
+        min_exp    = 180000,
+        est_gold   = 1.10,
+        walk       = { "north", "north", "enter" },
+        from_prev  = { xingzhe = { "west", "enter" } },
+        leave_walk = { "out" }, -- 退回广场 (outdoors)；同房观音/善财不援护，单点开杀
+        loot       = { "gold", "silver", "jingping" },
+        sell_ids   = { "jingping" },
+      },
+    },
+  },
+  {
+    key     = "gao",
+    label   = "高老庄片区",
+    hub     = "lingtai",
+    targets = {
+      {
+        key        = "gaopo",
+        name       = "高婆",
+        id         = "gao po",
+        min_exp    = 20000,
+        est_gold   = 1.02,
+        walk       = {
+          "southdown", "southdown", "southwest", "southwest", "southdown",
+          "south", "southdown", "southeast", "east", "east", "east", "east",
+          "north", "north", "west",
+        },
+        leave_walk = { "east", "north" },
+        loot       = { "gold", "silver" },
+        sell_ids   = {},
+      },
+      {
+        key        = "gaoxiaojie",
+        name       = "高小姐",
+        id         = "gao xiaojie",
+        min_exp    = 20000,
+        est_gold   = 1.00,
+        walk       = {
+          "southdown", "southdown", "southwest", "southwest", "southdown",
+          "south", "southdown", "southeast", "east", "east", "east", "east",
+          "north", "north", "north", "west", "up",
+        },
+        from_prev  = { gaopo = { "east", "north", "west", "up" } },
+        leave_walk = { "down", "east" },
+        loot       = { "gold", "silver" },
+        sell_ids   = {},
+      },
+    },
+  },
+  {
+    key     = "tianzhu",
+    label   = "天竺片区",
+    hub     = "tianzhu",
+    targets = {
+      {
+        key        = "tianzhu_king",
+        name       = "天竺国王",
+        id         = "guo wang",
+        min_exp    = 350000,
+        est_gold   = 0.54,
+        walk       = { "north", "north", "north", "north" },
+        leave_walk = { "north" },
+        loot       = { "gold", "silver", "longpao", "zuan jie" },
+        sell_ids   = { "longpao", "zuan jie" },
+      },
+    },
+  },
+  {
+    key     = "huangfeng",
+    label   = "黄风岭片区",
+    hub     = "huangfeng",
+    targets = {
+      {
+        key        = "wang_nainai",
+        name       = "王奶奶",
+        id         = "wang nainai",
+        min_exp    = 20000,
+        est_gold   = 1.02,
+        walk       = { "southdown", "southdown", "south", "south", "south" },
+        leave_walk = { "north", "north" },
+        loot       = { "gold", "silver" },
+        sell_ids   = {},
+      },
+      {
+        key        = "huangfeng",
+        name       = "黄风怪",
+        id         = "huangfeng guai",
+        min_exp    = 1200000,
+        est_gold   = 10.02,
+        walk       = { "eastup", "northup", "northdown", "north", "north" },
+        from_prev  = { wang_nainai = { "north", "north", "northup", "northup", "eastup", "northup", "northdown", "north", "north" } },
+        leave_walk = { "south", "south", "southup" },
+        loot       = { "gold", "silver" },
+        sell_ids   = {},
+      },
+    },
+  },
+  {
+    key     = "meishan",
+    label   = "梅山片区",
+    hub     = "meishan",
+    targets = {
+      {
+        key        = "erlang",
+        name       = "二郎真君",
+        id         = "erlang zhenjun",
+        min_exp    = 2200000,
+        est_gold   = 1.21,
+        walk       = { "east", "east", "northeast", "northup", "northwest", "northup", "northup" },
+        leave_walk = {}, -- outdoors
+        loot       = { "gold", "silver", "sanliang spear", "golden armor" },
+        sell_ids   = { "sanliang spear", "golden armor" },
+      },
+    },
+  },
+}
+
+-- ======================== 10 档定点刷穿戴装代号池 ========================
+local GEAR_TARGETS = {
+  baiyang = {
+    label = "白羊圣衣 (armor=90)", gear_id = "baiyang shengyi",
+    npc_name = "修道士", npc_id = "xiu daoshi", min_exp = 180000,
+    hub = "kaifeng", walk = { "east", "northeast" }, leave_walk = {},
+  },
+  shoupi = {
+    label = "兽皮裙 (armor=150)", gear_id = "shoupi qun",
+    npc_name = "伶俐虫", npc_id = "lingli chong", min_exp = 600000,
+    hub = "pingding", walk = { "southeast", "southeast" }, leave_walk = {},
+  },
+  shoupi_low = {
+    label = "兽皮裙·新手版 (armor=150)", gear_id = "shoupi qun",
+    npc_name = "守门牛精", npc_id = "shoumen niujing", min_exp = 40000,
+    hub = "qinglong",
+    walk = { "northwest", "westup", "westup", "northwest", "northup", "northeast", "northeast", "north" },
+    leave_walk = { "south", "southwest" },
+  },
+  jiasha = {
+    label = "锦绒褊衫 (armor=85)", gear_id = "cloth",
+    npc_name = "金池长老", npc_id = "jin chi", min_exp = 450000,
+    hub = "heifeng",
+    walk = { "northwest", "westup", "westup", "westup", "westup", "westup", "westup", "westup", "enter", "south" },
+    leave_walk = { "north", "out" },
+  },
+  jinjia = {
+    label = "金环锁子甲 (armor=60)", gear_id = "golden armor",
+    npc_name = "太子", npc_id = "tai zi", min_exp = 450000,
+    hub = "wuji",
+    walk = { "east", "east", "east", "east", "east", "eastup", "southeast", "eastup", "southup" },
+    leave_walk = {},
+  },
+  jinniu = {
+    label = "金牛圣衣 (armor=70)", gear_id = "jinniu shengyi",
+    npc_name = "亚鲁迪巴", npc_id = "aldebaran", min_exp = 1500000,
+    hub = "kaifeng",
+    walk = { "east", "northeast", "southup", "westup", "northup", "eastup", "southup" },
+    leave_walk = {},
+  },
+  sanliang = {
+    label = "三尖两刃枪 (damage=80)", gear_id = "sanliang spear",
+    npc_name = "二郎真君", npc_id = "erlang zhenjun", min_exp = 2200000,
+    hub = "meishan",
+    walk = { "east", "east", "northeast", "northup", "northwest", "northup", "northup" },
+    leave_walk = {},
+  },
+  panlong = {
+    label = "蟠龙拐 (damage=75)", gear_id = "panlong guai",
+    npc_name = "国丈", npc_id = "guo zhang", min_exp = 1800000,
+    hub = "biqiu",
+    walk = { "southwest", "south", "south", "southwest", "south", "west", "west" },
+    leave_walk = { "east", "east" },
+  },
+  wufeng = {
+    label = "乌凤锏 (damage=65)", gear_id = "wufeng jian",
+    npc_name = "玉面公主", npc_id = "yumian gongzhu", min_exp = 650000,
+    hub = "jilei",
+    walk = { "southwest", "south", "southeast", "southwest", "southeast" },
+    leave_walk = { "northwest", "northeast", "northwest" },
+  },
+  qingfeng = {
+    label = "青锋剑 (damage=65)", gear_id = "qingfeng sword",
+    npc_name = "郭申", npc_id = "guo shen", min_exp = 1200000,
+    hub = "meishan",
+    walk = { "east", "east", "northeast", "northup", "northwest" },
+    leave_walk = {},
+  },
+}
+
+-- 长安卖装存钱闭环路径（经 /d/city/ 源码验证）
+local PATH_TO_DANGPU       = { "south", "west" }
+local PATH_DANGPU_TO_BANK  = { "east", "north", "west", "south" }
+local PATH_TO_BANK         = { "west", "south" }
+local PATH_BANK_TO_CENTER  = { "north", "east" }
+
+-- 中文数字解析器（解析 i 列表中的黄金/银子/铜板数量，适配 bank.c deposit <数量> <币种>）
+local CN_D = { ["零"]=0, ["一"]=1, ["二"]=2, ["两"]=2, ["三"]=3, ["四"]=4, ["五"]=5, ["六"]=6, ["七"]=7, ["八"]=8, ["九"]=9 }
+local CN_U = { ["十"]=10, ["百"]=100, ["千"]=1000 }
+
+local function parse_cn_sec(s)
+  local total, cur = 0, 0
+  for ch in s:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+    if CN_D[ch] then
+      cur = CN_D[ch]
+    elseif CN_U[ch] then
+      local u = CN_U[ch]
+      if cur == 0 and u == 10 then cur = 1 end
+      total = total + cur * u
+      cur = 0
+    end
+  end
+  return total + cur
+end
+
+local function parse_cn_num(str)
+  if not str or str == "" then return 0 end
+  local num = tonumber(str)
+  if num then return num end
+  local wan, rest = str:match("^(.-)万(.*)$")
+  if wan then
+    return parse_cn_sec(wan) * 10000 + parse_cn_sec(rest)
+  end
+  return parse_cn_sec(str)
+end
+
+local function clear_timers()
+  for k, id in pairs(Farm.timers) do
+    if id then killTimer(id) end
+    Farm.timers[k] = nil
+  end
+end
+
+local function set_timer(name, sec, fn)
+  if Farm.timers[name] then
+    killTimer(Farm.timers[name])
+    Farm.timers[name] = nil
+  end
+  Farm.timers[name] = XYJ.reg_timer(tempTimer(sec, function()
+    Farm.timers[name] = nil
+    fn()
+  end))
+end
+
+local function is_active()
+  return XYJ.runner and XYJ.runner.is_running("farm")
+end
+
+local function shutdown(reason)
+  clear_timers()
+  Farm.mode           = nil
+  Farm.state          = "IDLE"
+  Farm.loop_mode      = false
+  Farm.cur_target     = nil
+  Farm.cur_zone_key   = nil
+  Farm.at_room        = false
+  Farm.overweight     = false
+  Farm._scanning_cash = false
+  Farm._npc_seen      = false
+  if XYJ.fly      then XYJ.fly.cancel() end
+  if XYJ.walker   then XYJ.walker.stop() end
+  if XYJ.combat   and XYJ.combat.active then XYJ.combat.stop("刷金刷装模块退出") end
+  if XYJ.recovery and XYJ.recovery.active then XYJ.recovery.stop() end
+  XYJ.log("INFO", string.format("[Farm] 刷金/刷装已关闭（累计 %d 轮，击杀 %d，卖装 %d，刷装 %d，原因：%s）",
+    Farm.stats.rounds, Farm.stats.killed, Farm.stats.sold, Farm.stats.gears, tostring(reason or "done")))
+end
+
+-- 构建本轮可执行刷金队列（自动按武学过滤 + 跳过本门派）
+local function build_gold_queue(zone_filter)
+  local st  = XYJ.status and XYJ.status.data or {}
+  local exp = st.exp or 0
+  local fam = st.family or ""
+  local queue = {}
+
+  for _, z in ipairs(GOLD_ZONES) do
+    if (not zone_filter or zone_filter == "" or z.key == zone_filter) then
+      if z.skip_family and fam == z.skip_family then
+        XYJ.log("INFO", string.format("[Farm] 自动跳过本门派片区【%s】", z.label))
+      else
+        for _, t in ipairs(z.targets) do
+          if exp >= t.min_exp then
+            table.insert(queue, { zone = z, target = t })
+          end
+        end
+      end
+    end
+  end
+  return queue
+end
+
+local run_next_gold, leave_current_room, settle_in_changan, sell_next_loot, go_bank_and_deposit, finish_gold_round
+
+leave_current_room = function(after_fn)
+  local t = Farm.cur_target
+  if Farm.at_room and t and t.leave_walk and #t.leave_walk > 0 then
+    Farm.state   = "LEAVE_ROOM"
+    Farm.at_room = false
+    XYJ.walker.walk(t.leave_walk, function()
+      if is_active() then after_fn() end
+    end)
+  else
+    Farm.at_room = false
+    after_fn()
+  end
+end
+
+run_next_gold = function()
+  if not is_active() then return end
+  clear_timers()
+
+  if Farm.overweight or Farm.plan_idx > #Farm.plan_queue then
+    leave_current_room(settle_in_changan)
+    return
+  end
+
+  local item = Farm.plan_queue[Farm.plan_idx]
+  local z    = item.zone
+  local t    = item.target
+  local prev = Farm.cur_target
+  local same_zone_steps = (Farm.at_room and Farm.cur_zone_key == z.key and prev and t.from_prev and t.from_prev[prev.key]) or nil
+
+  local function arrive_and_check()
+    if not is_active() then return end
+    Farm.cur_target   = t
+    Farm.cur_zone_key = z.key
+    Farm.at_room      = true
+    Farm.state        = "CHECK_NPC"
+    Farm._npc_seen    = false
+    XYJ.sender.send("look")
+
+    set_timer("check_npc", 1.2, function()
+      if not is_active() or Farm.state ~= "CHECK_NPC" then return end
+      if Farm._npc_seen then
+        Farm.state = "FIGHT"
+        XYJ.log("OK", string.format("[Farm] [%s] 锁定肥羊 %s(%s)！开杀", z.label, t.name, t.id))
+        XYJ.combat.engage(t.id, { kill_mode = true, follow = false }, function(ok, reason)
+          if not is_active() or Farm.state ~= "FIGHT" then return end
+          if ok then
+            Farm.stats.killed = Farm.stats.killed + 1
+            Farm.state = "LOOT"
+            local cmds = {}
+            for _, lid in ipairs(t.loot or { "gold", "silver" }) do
+              table.insert(cmds, "get " .. lid .. " from corpse")
+            end
+            for _, sid in ipairs(t.sell_ids or {}) do
+              table.insert(Farm.loot_bag, sid)
+            end
+            XYJ.sender.send_batch(cmds)
+            set_timer("post_loot", 1.4, function()
+              if not is_active() or Farm.state ~= "LOOT" then return end
+              if Farm.overweight then
+                XYJ.log("WARN", "[Farm] 触发负重护栏！立刻中断本轮剩余目标，回长安卖装存钱")
+                leave_current_room(settle_in_changan)
+                return
+              end
+              XYJ.recovery.start(function()
+                if not is_active() then return end
+                Farm.plan_idx = Farm.plan_idx + 1
+                run_next_gold()
+              end)
+            end)
+          else
+            XYJ.log("WARN", string.format("[Farm] 击杀 %s 中止 (%s)，跳过下一目标", t.name, tostring(reason)))
+            Farm.plan_idx = Farm.plan_idx + 1
+            run_next_gold()
+          end
+        end)
+      else
+        XYJ.log("INFO", string.format("[Farm] [%s] %s(%s) 尚未刷新，跳过下一目标", z.label, t.name, t.id))
+        Farm.plan_idx = Farm.plan_idx + 1
+        run_next_gold()
+      end
+    end)
+  end
+
+  if same_zone_steps then
+    Farm.state = "TRAVEL"
+    XYJ.log("INFO", string.format("[Farm] 同片区顺路连刷 -> %s (%d 步)", t.name, #same_zone_steps))
+    XYJ.walker.walk(same_zone_steps, function(ok, reason)
+      if not is_active() then return end
+      if not ok then
+        XYJ.log("WARN", "[Farm] 同片区顺路受阻：" .. tostring(reason) .. "，改由起飞前往")
+        leave_current_room(function()
+          Farm.cur_zone_key = nil
+          run_next_gold()
+        end)
+        return
+      end
+      arrive_and_check()
+    end)
+  else
+    leave_current_room(function()
+      if not is_active() then return end
+      Farm.state = "TRAVEL"
+      XYJ.log("INFO", string.format("[Farm] 前往 [%s] %s -> fly %s (%d 步)", z.label, t.name, z.hub, #t.walk))
+      XYJ.fly.go(z.hub, function(ok, reason)
+        if not is_active() then return end
+        if not ok then
+          XYJ.log("WARN", "[Farm] 飞行失败：" .. tostring(reason))
+          XYJ.runner.release("飞行失败")
+          return
+        end
+        XYJ.walker.walk(t.walk, function(ok2, r2)
+          if not is_active() then return end
+          if not ok2 then
+            XYJ.log("WARN", "[Farm] 前往目标受阻：" .. tostring(r2) .. "，跳过")
+            Farm.plan_idx = Farm.plan_idx + 1
+            run_next_gold()
+            return
+          end
+          arrive_and_check()
+        end)
+      end)
+    end)
+  end
+end
+
+-- ======================== 长安「当铺卖装 -> 钱庄全额存钱 -> 归位」闭环 ========================
+
+sell_next_loot = function()
+  if not is_active() then return end
+  clear_timers()
+  if Farm.sell_idx > #Farm.loot_bag then
+    Farm.loot_bag = {}
+    XYJ.log("OK", "[Farm] 战利品清仓完毕，前往相记钱庄存钱...")
+    Farm.state = "TO_BANK"
+    XYJ.walker.walk(PATH_DANGPU_TO_BANK, function(ok, reason)
+      if not is_active() then return end
+      if not ok then
+        XYJ.log("WARN", "[Farm] 前往钱庄受阻：" .. tostring(reason))
+        XYJ.runner.release("去钱庄受阻")
+        return
+      end
+      go_bank_and_deposit()
+    end)
+    return
+  end
+
+  local sid = Farm.loot_bag[Farm.sell_idx]
+  Farm.sell_idx = Farm.sell_idx + 1
+  Farm.state = "SELLING"
+  XYJ.sender.send("sell " .. sid)
+  set_timer("sell_step", 1.3, sell_next_loot)
+end
+
+go_bank_and_deposit = function()
+  if not is_active() then return end
+  clear_timers()
+  Farm.state          = "SCAN_CASH"
+  Farm.cash_found     = { gold = 0, silver = 0, coin = 0 }
+  Farm._scanning_cash = true
+  XYJ.log("INFO", "[Farm] 已入相记钱庄，扫描背包金银铜板并全额存入...")
+  XYJ.sender.send("i")
+
+  set_timer("do_deposit", 1.2, function()
+    if not is_active() or Farm.state ~= "SCAN_CASH" then return end
+    Farm._scanning_cash = false
+    Farm.state = "DEPOSITING"
+
+    local cmds = {}
+    if Farm.cash_found.gold   > 0 then table.insert(cmds, "deposit " .. Farm.cash_found.gold   .. " gold") end
+    if Farm.cash_found.silver > 0 then table.insert(cmds, "deposit " .. Farm.cash_found.silver .. " silver") end
+    if Farm.cash_found.coin   > 0 then table.insert(cmds, "deposit " .. Farm.cash_found.coin   .. " coin") end
+
+    local function step_dep(idx)
+      if not is_active() then return end
+      if idx > #cmds then
+        XYJ.sender.send("balance")
+        set_timer("leave_bank", 1.0, function()
+          if not is_active() then return end
+          Farm.state = "LEAVE_BANK"
+          XYJ.walker.walk(PATH_BANK_TO_CENTER, function()
+            if is_active() then finish_gold_round() end
+          end)
+        end)
+        return
+      end
+      XYJ.sender.send(cmds[idx])
+      set_timer("dep_next", 1.3, function() step_dep(idx + 1) end)
+    end
+
+    if #cmds == 0 then
+      XYJ.log("INFO", "[Farm] 身上暂无可存现金，返回长安中心")
+      step_dep(1)
+    else
+      XYJ.log("OK", string.format("[Farm] 准备存入：黄金 %d / 白银 %d / 铜板 %d",
+        Farm.cash_found.gold, Farm.cash_found.silver, Farm.cash_found.coin))
+      step_dep(1)
+    end
+  end)
+end
+
+settle_in_changan = function()
+  if not is_active() then return end
+  clear_timers()
+  Farm.overweight   = false
+  Farm.cur_target   = nil
+  Farm.cur_zone_key = nil
+  Farm.at_room      = false
+
+  local has_loot = (#Farm.loot_bag > 0)
+  XYJ.log("INFO", has_loot
+    and string.format("[Farm] 飞回长安董记当铺变现 (%d 件战利品) 并存钱...", #Farm.loot_bag)
+    or "[Farm] 飞回长安相记钱庄存入全部现金...")
+
+  XYJ.fly.go("changan", function(ok, reason)
+    if not is_active() then return end
+    if not ok then
+      XYJ.log("WARN", "[Farm] 飞回长安失败：" .. tostring(reason))
+      XYJ.runner.release("回长安失败")
+      return
+    end
+    if has_loot then
+      Farm.state = "TO_DANGPU"
+      XYJ.walker.walk(PATH_TO_DANGPU, function(ok2, r2)
+        if not is_active() then return end
+        if not ok2 then
+          XYJ.log("WARN", "[Farm] 进入当铺受阻：" .. tostring(r2))
+          XYJ.runner.release("进当铺受阻")
+          return
+        end
+        Farm.sell_idx = 1
+        sell_next_loot()
+      end)
+    else
+      Farm.state = "TO_BANK"
+      XYJ.walker.walk(PATH_TO_BANK, function(ok2, r2)
+        if not is_active() then return end
+        if not ok2 then
+          XYJ.log("WARN", "[Farm] 进入钱庄受阻：" .. tostring(r2))
+          XYJ.runner.release("进钱庄受阻")
+          return
+        end
+        go_bank_and_deposit()
+      end)
+    end
+  end)
+end
+
+finish_gold_round = function()
+  if not is_active() then return end
+  clear_timers()
+  Farm.stats.rounds = Farm.stats.rounds + 1
+  if not Farm.loop_mode then
+    XYJ.log("OK", string.format("[Farm] 单轮刷金卖装存钱圆满完成（已归位长安中心，累计 %d 轮）", Farm.stats.rounds))
+    XYJ.runner.release("单轮刷金完成")
+    return
+  end
+
+  local wait_sec = math.max(60, (Farm.reset_wait_min or 12) * 60)
+  Farm.state = "WAIT_RESET"
+  XYJ.log("OK", string.format("[Farm] 第 %d 轮刷金存钱完成！等待 %d 分钟待肥羊刷新后开启下一轮...",
+    Farm.stats.rounds, Farm.reset_wait_min or 12))
+  set_timer("reset_wait", wait_sec, function()
+    if not is_active() or Farm.state ~= "WAIT_RESET" then return end
+    Farm.plan_queue = build_gold_queue(Farm.zone_filter)
+    Farm.plan_idx   = 1
+    Farm.loot_bag   = {}
+    run_next_gold()
+  end)
+end
+
+-- ======================== 公开控制接口 ========================
+
+function Farm.start_gold(zone_filter, loop_mode, wait_min)
+  if not XYJ.status or XYJ.status.data.updated_at == 0 then
+    XYJ.log("WARN", "[Farm] 请先执行 #sync 同步角色武学与门派，以便自动过滤战力与跳过本门派")
+    return
+  end
+  local queue = build_gold_queue(zone_filter)
+  if #queue == 0 then
+    XYJ.log("WARN", "[Farm] 当前武学或片区筛选下无合适刷金目标（可用 #farm list 查看全部片区）")
+    return
+  end
+
+  XYJ.runner.acquire("farm", shutdown)
+  Farm.mode           = "gold"
+  Farm.loop_mode      = (loop_mode == true)
+  Farm.reset_wait_min = tonumber(wait_min) or 12
+  Farm.zone_filter    = zone_filter
+  Farm.plan_queue     = queue
+  Farm.plan_idx       = 1
+  Farm.loot_bag       = {}
+  Farm.overweight     = false
+  Farm.cur_target     = nil
+  Farm.cur_zone_key   = nil
+  Farm.at_room        = false
+
+  XYJ.log("OK", string.format("[Farm] 启动片区刷金（共 %d 个目标，模式：%s%s）",
+    #queue,
+    Farm.loop_mode and "循环" or "单轮",
+    Farm.loop_mode and ("，间隔 " .. Farm.reset_wait_min .. " 分钟") or ""))
+  run_next_gold()
+end
+
+function Farm.start_gear(code)
+  code = code and code:lower():gsub("^%s+", ""):gsub("%s+$", "") or ""
+  local g = GEAR_TARGETS[code]
+  if not g then
+    XYJ.log("WARN", "[Farm] 未知装备代号：" .. tostring(code) .. "，请输入 #farm list 查看")
+    return
+  end
+  if not XYJ.status or XYJ.status.data.updated_at == 0 then
+    XYJ.log("WARN", "[Farm] 请先执行 #sync 同步角色武学")
+    return
+  end
+  local exp = XYJ.status.data.exp or 0
+  if exp < g.min_exp then
+    XYJ.log("WARN", string.format("[Farm] 战力预检未通过：%s 建议武学 ≥ %d 万（当前 %d 万），已拦截防送死",
+      g.label, math.floor(g.min_exp / 10000), math.floor(exp / 10000)))
+    return
+  end
+
+  XYJ.runner.acquire("farm", shutdown)
+  Farm.mode       = "gear"
+  Farm.loop_mode  = false
+  Farm.cur_target = { id = g.npc_id, name = g.npc_name, leave_walk = g.leave_walk }
+  Farm.at_room    = false
+  Farm.state      = "TRAVEL"
+
+  XYJ.log("OK", string.format("[Farm] 启动定点刷装：%s <- %s(%s) -> fly %s", g.label, g.npc_name, g.npc_id, g.hub))
+  XYJ.fly.go(g.hub, function(ok, reason)
+    if not is_active() then return end
+    if not ok then
+      XYJ.log("WARN", "[Farm] 飞行失败：" .. tostring(reason))
+      XYJ.runner.release("飞行失败")
+      return
+    end
+    XYJ.walker.walk(g.walk, function(ok2, r2)
+      if not is_active() then return end
+      if not ok2 then
+        XYJ.log("WARN", "[Farm] 前往刷装点受阻：" .. tostring(r2))
+        XYJ.runner.release("寻路受阻")
+        return
+      end
+      Farm.at_room   = true
+      Farm.state     = "CHECK_NPC"
+      Farm._npc_seen = false
+      XYJ.sender.send("look")
+      set_timer("gear_check", 1.2, function()
+        if not is_active() or Farm.state ~= "CHECK_NPC" then return end
+        if not Farm._npc_seen then
+          XYJ.log("WARN", string.format("[Farm] 目标 %s(%s) 当前未刷新，请稍后再试", g.npc_name, g.npc_id))
+          leave_current_room(function() XYJ.runner.release("目标未刷新") end)
+          return
+        end
+        Farm.state = "FIGHT"
+        XYJ.combat.engage(g.npc_id, { kill_mode = true, follow = false }, function(ok3, r3)
+          if not is_active() or Farm.state ~= "FIGHT" then return end
+          if not ok3 then
+            XYJ.log("WARN", "[Farm] 刷装战斗中止：" .. tostring(r3))
+            XYJ.runner.release("刷装战斗中止")
+            return
+          end
+          Farm.state = "LOOT"
+          XYJ.sender.send("get " .. g.gear_id .. " from corpse")
+          XYJ.sender.send("get " .. g.gear_id)
+          set_timer("gear_return", 1.5, function()
+            if not is_active() then return end
+            Farm.stats.gears = Farm.stats.gears + 1
+            leave_current_room(function()
+              XYJ.fly.go("changan", function()
+                XYJ.log("OK", string.format("[Farm] 已击杀 %s 并拾取【%s】，已安全返回长安中心！", g.npc_name, g.label))
+                XYJ.runner.release("定点刷装完成")
+              end)
+            end)
+          end)
+        end)
+      end)
+    end)
+  end)
+end
+
+function Farm.list()
+  local lines = {
+    "\n<cyan>──────────────────────────【刷金片区与刷装代号】──────────────────────────<reset>",
+    "  <yellow>■ 刷金片区 (#farm gold [片区] [loop [分钟]])<reset>",
+    "    changan(秦安 1.11金) | putuo(普陀3怪 3.10金) | gao(高老庄2怪 2.02金)",
+    "    tianzhu(天竺国王 0.54金) | huangfeng(黄风怪+王奶奶 11.04金) | meishan(二郎 1.21金)",
+    "",
+    "  <yellow>■ 定点刷穿戴装 (#farm gear <代号>)<reset>",
+  }
+  local order = { "baiyang", "shoupi", "shoupi_low", "jiasha", "jinjia", "jinniu", "sanliang", "panlong", "wufeng", "qingfeng" }
+  for _, k in ipairs(order) do
+    local g = GEAR_TARGETS[k]
+    table.insert(lines, string.format("    <white>%-12s<reset> %s  <dim_grey>← %s (建议≥%d万)<reset>",
+      k, g.label, g.npc_name, math.floor(g.min_exp / 10000)))
+  end
+  table.insert(lines, "<cyan>──────────────────────────────────────────────────────────────────────────<reset>\n")
+  local out = table.concat(lines, "\n")
+  tempTimer(0, function() cecho(out) end)
+end
+
+function Farm.stop()
+  if is_active() then
+    XYJ.runner.release("手动停止")
+  else
+    shutdown("手动停止")
+  end
+end
+
+-- ======================== 精确触发器 ========================
+
+-- 1. 房间物件栏确认目标 NPC 在场
+XYJ.reg_trigger(tempRegexTrigger("^  .+\\(([A-Za-z0-9_ -]+)\\)", function()
+  if not is_active() or Farm.state ~= "CHECK_NPC" or not Farm.cur_target then return end
+  local seen = matches[2]:lower():gsub("^%s+", ""):gsub("%s+$", "")
+  if seen == Farm.cur_target.id then
+    Farm._npc_seen = true
+  end
+end))
+
+-- 2. 负重护栏监测
+XYJ.reg_trigger(tempRegexTrigger("(?:对你而言太重了|拿不动|负重不足|负重太高|负荷过重)", function()
+  if is_active() and (Farm.state == "LOOT" or Farm.state == "FIGHT") then
+    Farm.overweight = true
+  end
+end))
+
+-- 3. 卖装统计
+XYJ.reg_trigger(tempRegexTrigger("掌柜的唱道：.+，当.+。", function()
+  if is_active() and Farm.state == "SELLING" then
+    Farm.stats.sold = Farm.stats.sold + 1
+  end
+end))
+
+-- 4. 钱庄内解析 i 列表中的金/银/铜板精确数量
+XYJ.reg_trigger(tempRegexTrigger("^\\s*(.+)两黄金\\(Gold\\)", function()
+  if is_active() and Farm._scanning_cash then
+    Farm.cash_found.gold = parse_cn_num(matches[2]:gsub("^%s+", ""):gsub("%s+$", ""))
+  end
+end))
+
+XYJ.reg_trigger(tempRegexTrigger("^\\s*(.+)两银子\\(Silver\\)", function()
+  if is_active() and Farm._scanning_cash then
+    Farm.cash_found.silver = parse_cn_num(matches[2]:gsub("^%s+", ""):gsub("%s+$", ""))
+  end
+end))
+
+XYJ.reg_trigger(tempRegexTrigger("^\\s*(.+)文钱\\(Coin\\)", function()
+  if is_active() and Farm._scanning_cash then
+    Farm.cash_found.coin = parse_cn_num(matches[2]:gsub("^%s+", ""):gsub("%s+$", ""))
+  end
+end))
+
+return Farm
