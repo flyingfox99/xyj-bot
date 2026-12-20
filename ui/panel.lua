@@ -246,6 +246,7 @@ local function build_hunt_html()
   if XYJ.rulai    and XYJ.rulai.stats    then killed = killed + (XYJ.rulai.stats.done or 0) end
   if XYJ.xue      and XYJ.xue.stats      then killed = killed + (XYJ.xue.stats.done or 0) end
   if XYJ.zhongkui and XYJ.zhongkui.stats then killed = killed + (XYJ.zhongkui.stats.done or 0) end
+  if XYJ.liandan  and XYJ.liandan.stats  then killed = killed + (XYJ.liandan.stats.done or 0) end
 
   if mod_name == "ytg" or mod_name == "lijing" then
     badge = "#38bdf8"
@@ -292,6 +293,13 @@ local function build_hunt_html()
       cn_name = z.clue.raw or "-"
       en_id   = "burn seal"
     end
+  elseif mod_name == "ld" then
+    badge = "#10b981"
+    local ld = XYJ.liandan
+    title   = "神农炼丹 · " .. tostring(ld.state)
+    region  = "神农岛"
+    cn_name = string.format("成丹 %d 炉 / 采药 %d 株", ld.stats.done or 0, ld.stats.herbs or 0)
+    en_id   = "liandan"
   elseif mod_name == "kf" then
     badge = "#ec4899"
     local kf = XYJ.kaifeng
