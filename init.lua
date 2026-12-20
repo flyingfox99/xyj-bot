@@ -1,5 +1,36 @@
--- ~/xyj-bot/init.lua
-local ROOT = os.getenv("HOME") .. "/xyj-bot"
+-- xyj-bot/init.lua (macOS & Windows Mudlet 跨平台入口)
+local function normalize_path(p)
+  if type(p) ~= "string" then return nil end
+  return (p:gsub("\\", "/"):gsub("/+$", ""))
+end
+
+local function resolve_root()
+  if type(_G.XYJ_ROOT) == "string" and _G.XYJ_ROOT ~= "" then
+    return normalize_path(_G.XYJ_ROOT)
+  end
+  if type(debug) == "table" and type(debug.getinfo) == "function" then
+    local info = debug.getinfo(1, "S")
+    local src = info and info.source or ""
+    if src:sub(1, 1) == "@" then
+      local dir = normalize_path(src:sub(2)):match("^(.*)/[^/]+$")
+      if dir and dir ~= "" then return dir end
+    end
+  end
+  local home = os.getenv("HOME") or os.getenv("USERPROFILE")
+  if home and home ~= "" then
+    return normalize_path(home) .. "/xyj-bot"
+  end
+  return "."
+end
+
+local ROOT = resolve_root()
+_G.XYJ_ROOT = ROOT
+
+-- 防重复注入 package.path（支持子模块 require）
+local pkg_pat = ROOT .. "/?.lua"
+if not package.path:find(pkg_pat, 1, true) then
+  package.path = pkg_pat .. ";" .. package.path
+end
 
 -- 若已有旧实例，先回收全部句柄
 if XYJ and XYJ.cleanup then
@@ -123,7 +154,6 @@ XYJ.reg_alias(tempAlias("^#rec stop$", function() XYJ.recovery.stop() end))
 XYJ.reg_alias(tempAlias("^#task$",          function() XYJ.runner.status() end))
 XYJ.reg_alias(tempAlias("^#fly\\s+(\\S+)$", function() XYJ.fly.go(matches[2]) end))
 XYJ.reg_alias(tempAlias("^#back$",          function() XYJ.fly.back() end))
-XYJ.reg_alias(tempAlias("^#walk\\s+(.+)$",  function() XYJ.walker.walk(matches[2]) end))
 XYJ.reg_alias(tempAlias("^#baihua$",            function() XYJ.baihua.start("once") end))
 XYJ.reg_alias(tempAlias("^#baihua\\s+loop$",    function() XYJ.baihua.start("loop") end))
 XYJ.reg_alias(tempAlias("^#baihua\\s+go$",      function() XYJ.baihua.go() end))

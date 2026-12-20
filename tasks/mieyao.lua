@@ -315,9 +315,10 @@ function Mieyao.start(profile_key, mode)
   end
 
   XYJ.runner.acquire(profile_key, shutdown)
-  Mieyao.profile   = profile_key
-  Mieyao.loop_mode = (mode == "loop")
-  Mieyao.target    = nil
+  Mieyao.profile            = profile_key
+  Mieyao.loop_mode          = (mode == "loop")
+  Mieyao.target             = nil
+  Mieyao.spawn_fail_retries = 0
 
   XYJ.log("OK", string.format("[Mieyao] 启动 %s（模式：%s）",
     p.label, Mieyao.loop_mode and "循环" or "单次"))
@@ -364,6 +365,7 @@ end
 XYJ.reg_trigger(tempRegexTrigger("近有(.+)\\(([A-Za-z0-9_ -]+)\\)在(.+)出没，为害不小，请速去收服！", function()
   if not is_active() then return end
   clear_timers()
+  Mieyao.spawn_fail_retries = 0
   Mieyao.target = {
     name   = matches[2]:gsub("^%s+", ""):gsub("%s+$", ""),
     id     = matches[3]:lower():gsub("^%s+", ""):gsub("%s+$", ""),
@@ -376,6 +378,7 @@ end))
 XYJ.reg_trigger(tempRegexTrigger("李靖对你说道：近有(.+)\\(([A-Za-z0-9_ -]+)\\)在(.+)为非作歹，请速去降服！", function()
   if not is_active() then return end
   clear_timers()
+  Mieyao.spawn_fail_retries = 0
   Mieyao.target = {
     name   = matches[2]:gsub("^%s+", ""):gsub("%s+$", ""),
     id     = matches[3]:lower():gsub("^%s+", ""):gsub("%s+$", ""),
@@ -403,6 +406,25 @@ XYJ.reg_trigger(tempRegexTrigger("(?:袁天罡将手中桃木剑缓缓放下，�
   else
     XYJ.log("WARN", "[Mieyao] 灭妖冷却尚未结束，请稍后再试")
     XYJ.runner.release("任务冷却中")
+  end
+end))
+
+-- 4b. 2026 安全房刷怪失败回滚兜底（循环模式延迟重试最多 3 次）
+XYJ.reg_trigger(tempRegexTrigger("眼下四海升平，暂未发现妖魔踪迹，请稍后再试", function()
+  if not is_active() or Mieyao.state ~= "ASKING" then return end
+  clear_timers()
+  if Mieyao.loop_mode then
+    Mieyao.spawn_fail_retries = (Mieyao.spawn_fail_retries or 0) + 1
+    if Mieyao.spawn_fail_retries <= 3 then
+      XYJ.log("INFO", string.format("[Mieyao] 服务端暂未刷出安全房目标，6 秒后重试 (%d/3)...", Mieyao.spawn_fail_retries))
+      set_timer("spawn_retry", 6, ask_quest)
+    else
+      XYJ.log("WARN", "[Mieyao] 连续 3 次未能刷出安全房目标，已暂停并交还人工")
+      XYJ.runner.release("连续刷怪失败超限")
+    end
+  else
+    XYJ.log("WARN", "[Mieyao] 服务端暂未发现妖魔踪迹，请稍后再试")
+    XYJ.runner.release("暂未刷出目标")
   end
 end))
 

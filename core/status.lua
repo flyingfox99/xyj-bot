@@ -117,19 +117,19 @@ XYJ.reg_trigger(tempRegexTrigger(
   end
 ))
 
--- score 门派抓取（用于门派任务与判师硬限制判断）
+-- score 门派抓取（兼容 2026 76 列「门    派：[xxx]」与旧版「门派：[xxx]」）
 XYJ.reg_trigger(tempRegexTrigger(
-  "门派：\\[([^\\]]+)\\]",
+  "门\\s*派：\\[([^\\]]+)\\]",
   function()
     Status.data.family = matches[2]:gsub("^%s+", ""):gsub("%s+$", "")
     XYJ.events.emit("score:updated", Status.data)
   end
 ))
 
--- 解析角色名与英文 ID（兼容行首空格与全角空格，如：你现在的职称：五庄观大罗真仙 天山来客(Efox)）
-XYJ.reg_trigger(tempRegexTrigger("你现在的职称：(.+?)\\(([A-Za-z0-9_]+)\\)", function()
-  local raw = matches[2]:gsub(" ", " "):gsub("^%s+", ""):gsub("%s+\$", "")
-  Status.data.name = raw:match("([^%s]+)\$") or raw
+-- 解析角色名与英文 ID（兼容 2026「 职    称：xxx(id)」与旧版「你现在的职称：xxx(id)」）
+XYJ.reg_trigger(tempRegexTrigger("(?:你现在的)?职\\s*称：(.+?)\\(([A-Za-z0-9_]+)\\)", function()
+  local raw = matches[2]:gsub("　", " "):gsub("^%s+", ""):gsub("%s+$", "")
+  Status.data.name = raw:match("([^%s]+)$") or raw
   Status.data.id   = matches[3]:lower()
   Status.data.updated_at = os.time()
   if XYJ.ui and XYJ.ui.refresh then XYJ.ui.refresh() end
@@ -185,7 +185,7 @@ function Status.summary()
   end
 
   local out = table.concat({
-    "\n<cyan>────────────────────────【角色实时档案】────────────────────────<reset>",
+    "\n<cyan>──────────────────────────────【角色实时档案】──────────────────────────────<reset>",
     string.format("  门派：<yellow>%s<reset>", d.family ~= "" and d.family or "未同步"),
     row(
       string.format("食物：<white>%d/%d<reset>", d.food, d.max_food),
@@ -207,7 +207,7 @@ function Status.summary()
       string.format("潜能：<green>%d<reset>", d.pot),
       string.format("杀气：<white>%d<reset>", d.bellicosity)
     ),
-    "<cyan>────────────────────────────────────────────────────────────────<reset>\n"
+    "<cyan>────────────────────────────────────────────────────────────────────────────<reset>\n"
   }, "\n")
 
   tempTimer(0, function() cecho(out) end)

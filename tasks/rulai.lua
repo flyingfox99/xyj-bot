@@ -361,9 +361,10 @@ function Rulai.start(mode)
     return
   end
   XYJ.runner.acquire("rulai", shutdown)
-  Rulai.loop_mode  = (mode == "loop")
-  Rulai.at_daxiong = false
-  Rulai.target     = nil
+  Rulai.loop_mode         = (mode == "loop")
+  Rulai.at_daxiong        = false
+  Rulai.target            = nil
+  Rulai.spawn_fail_retries = 0
   XYJ.log("OK", string.format("[Rulai] 启动如来任务（模式：%s）", Rulai.loop_mode and "循环" or "单次"))
   goto_daxiong(ask_task)
 end
@@ -403,6 +404,7 @@ end
 XYJ.reg_trigger(tempRegexTrigger("如来佛说道：现在有一个(.+)\\(([A-Za-z0-9_ -]+)\\)在(.+)附近出没，(.+)", function()
   if not is_active() then return end
   clear_timers()
+  Rulai.spawn_fail_retries = 0
   local tail = matches[5] or ""
   local kind = "kill"
   if tail:find("生擒", 1, true) then
@@ -435,6 +437,25 @@ XYJ.reg_trigger(tempRegexTrigger("(?:你尚未取得真经，得成正果，如�
   if is_active() and Rulai.state == "ASKING" then
     XYJ.log("WARN", "[Rulai] 无法领取如来任务：" .. line)
     XYJ.runner.release("无法领取如来任务")
+  end
+end))
+
+-- 3b. 2026 安全房刷怪失败回滚兜底（循环模式延迟重试最多 3 次）
+XYJ.reg_trigger(tempRegexTrigger("眼下暂未察觉妖魔踪迹，你稍后再来吧", function()
+  if not is_active() or Rulai.state ~= "ASKING" then return end
+  clear_timers()
+  if Rulai.loop_mode then
+    Rulai.spawn_fail_retries = (Rulai.spawn_fail_retries or 0) + 1
+    if Rulai.spawn_fail_retries <= 3 then
+      XYJ.log("INFO", string.format("[Rulai] 服务端暂未刷出安全房目标，6 秒后重试 (%d/3)...", Rulai.spawn_fail_retries))
+      set_timer("spawn_retry", 6, ask_task)
+    else
+      XYJ.log("WARN", "[Rulai] 连续 3 次未能刷出安全房目标，已暂停并交还人工")
+      XYJ.runner.release("连续刷怪失败超限")
+    end
+  else
+    XYJ.log("WARN", "[Rulai] 服务端暂未察觉妖魔踪迹，请稍后再试")
+    XYJ.runner.release("暂未刷出目标")
   end
 end))
 

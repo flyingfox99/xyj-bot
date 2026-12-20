@@ -73,7 +73,7 @@ XYJ.reg_trigger(tempRegexTrigger("^以下是你目前使用中的特殊技能[�
 end))
 
 XYJ.reg_trigger(tempRegexTrigger(
-  "^\\s*([^\\s\\(]+)\\s*\\(([a-z0-9_-]+)\\)\\s*[:：]\\s*(.+?)\\s+有效等级[:：]\\s*(\\d+)",
+  "^\\s*([^\\s\\(]+)\\s*\\(([a-z0-9_-]+)\\)\\s*[:：]\\s*(.+?)\\s*有效等级[:：]\\s*(\\d+)",
   function()
     if not Skills.capturing_enable then return end
     local base_id  = matches[3]

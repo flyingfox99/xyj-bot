@@ -122,17 +122,36 @@ function Walker.stop()
   if Walker.job then finish_job(false, "手动停止") end
 end
 
--- 捕获 look.c 出口行（房间到达的核心确认信号）
-XYJ.reg_trigger(tempRegexTrigger("^  这里(?:唯一的出口是|明显的出口是)\\s*(.+)。$", function()
+-- 实时捕获当前房间精确路径（独立顶层注册，非步行状态也实时更新，杜绝触发器泄漏）
+XYJ.reg_trigger(tempRegexTrigger("^.+\\s+-\\s+(/d/\\S+)\\s*$", function()
+  Walker.last_room = matches[2]:gsub("%.c$", "")
+  Walker._exit_buf = nil
+  Walker._exit_lines = 0
+end))
+
+-- 捕获 look.c 出口行（兼容 76 列 vis_wrap 多行折行出口）
+XYJ.reg_trigger(tempRegexTrigger("^  这里(?:唯一的出口是|明显的出口是)\\s*(.+)$", function()
   Walker.dark_warned = false
-  on_room_exits(parse_exits(matches[2]))
+  local raw = matches[2]
+  if raw:find("。%s*$") then
+    Walker._exit_buf = nil
+    Walker._exit_lines = 0
+    on_room_exits(parse_exits(raw))
+  else
+    Walker._exit_buf = raw
+    Walker._exit_lines = 1
+  end
 end))
 
 XYJ.reg_trigger(tempRegexTrigger("^  这里没有任何明显的出路。$", function()
+  Walker._exit_buf = nil
+  Walker._exit_lines = 0
   on_room_exits({})
 end))
 
 XYJ.reg_trigger(tempRegexTrigger("^  天色太黑了，你看不清明显的出路。$", function()
+  Walker._exit_buf = nil
+  Walker._exit_lines = 0
   if not Walker.dark_warned then
     Walker.dark_warned = true
     XYJ.log("WARN", "[Walker] 夜间室外无照明！请随身携带火折子 (fire) 以便精准识别出口")
@@ -200,16 +219,33 @@ XYJ.reg_trigger(tempRegexTrigger("想用手去扯那荆棘，却扎了满手鲜�
   end
 end))
 
--- 通用拦截检测：先查交互机关，再查守卫 NPC 并调用 XYJ.threat.can_beat()
+-- 通用拦截检测 + 多行折行出口续接（最多续接 3 行，遇空行或房间头自动丢弃缓冲）
 XYJ.reg_trigger(tempRegexTrigger("^(.+)$", function()
-  local j = Walker.job
-  if not j or j.clearing_guard or not XYJ.obstacles then return end
   local line = matches[2]
 
--- 实时捕获当前房间精确路径（如：金光寺东街 - /d/qujing/jisaiguo/east2）
-XYJ.reg_trigger(tempRegexTrigger("^.+\\s+-\\s+(/d/\\S+)\\s*$", function()
-  Walker.last_room = matches[2]:gsub("%.c$", "")
-end))
+  if Walker._exit_buf then
+    if not (line:find("^  这里唯一的出口是") or line:find("^  这里明显的出口是")) then
+      if line:match("^%s*$") or line:match("^.+%s+%-%s+/d/%S+%s*$") then
+        Walker._exit_buf = nil
+        Walker._exit_lines = 0
+      else
+        Walker._exit_buf = Walker._exit_buf .. " " .. line
+        Walker._exit_lines = (Walker._exit_lines or 1) + 1
+        if line:find("。%s*$") then
+          local full = Walker._exit_buf
+          Walker._exit_buf = nil
+          Walker._exit_lines = 0
+          on_room_exits(parse_exits(full))
+        elseif Walker._exit_lines >= 4 then
+          Walker._exit_buf = nil
+          Walker._exit_lines = 0
+        end
+      end
+    end
+  end
+
+  local j = Walker.job
+  if not j or j.clearing_guard or not XYJ.obstacles then return end
 
   -- A. 纯交互机关（如乌鸦先生 answer 0）
   local inter = XYJ.obstacles.match_interactive(line)

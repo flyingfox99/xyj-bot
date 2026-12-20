@@ -277,9 +277,10 @@ function Menpai.start(mode, sect_override)
   end
 
   XYJ.runner.acquire("mp", shutdown)
-  Menpai.sect_key  = sk
-  Menpai.loop_mode = (mode == "loop")
-  Menpai.target    = nil
+  Menpai.sect_key           = sk
+  Menpai.loop_mode          = (mode == "loop")
+  Menpai.target             = nil
+  Menpai.spawn_fail_retries = 0
 
   XYJ.log("OK", string.format("[MP] 启动 %s（模式：%s）",
     SECTS[sk].label, Menpai.loop_mode and "循环" or "单次"))
@@ -320,6 +321,7 @@ end
 XYJ.reg_trigger(tempRegexTrigger("([^：:\\s]+)\\(([A-Za-z0-9_]+'s [A-Za-z0-9_ -]+)\\)在(.+)一带(?:扰乱|护法)。", function()
   if not is_active() then return end
   clear_timers()
+  Menpai.spawn_fail_retries = 0
   Menpai.target = {
     name   = matches[2]:gsub("^%s+", ""):gsub("%s+$", ""),
     id     = matches[3]:lower():gsub("^%s+", ""):gsub("%s+$", ""),
@@ -339,6 +341,25 @@ XYJ.reg_trigger(tempRegexTrigger("辛苦你了，你还是先下去休息一下�
   else
     XYJ.log("WARN", "[MP] 门派任务冷却尚未结束，请稍后再试")
     XYJ.runner.release("任务冷却中")
+  end
+end))
+
+-- 2b. 2026 安全房刷怪失败回滚兜底（循环模式延迟重试最多 3 次）
+XYJ.reg_trigger(tempRegexTrigger("眼下四方安宁，暂未发现敌踪，请稍后再来询问", function()
+  if not is_active() or Menpai.state ~= "ASKING" then return end
+  clear_timers()
+  if Menpai.loop_mode then
+    Menpai.spawn_fail_retries = (Menpai.spawn_fail_retries or 0) + 1
+    if Menpai.spawn_fail_retries <= 3 then
+      XYJ.log("INFO", string.format("[MP] 服务端暂未刷出安全房目标，6 秒后重试 (%d/3)...", Menpai.spawn_fail_retries))
+      set_timer("spawn_retry", 6, ask_quest)
+    else
+      XYJ.log("WARN", "[MP] 连续 3 次未能刷出安全房目标，已暂停并交还人工")
+      XYJ.runner.release("连续刷怪失败超限")
+    end
+  else
+    XYJ.log("WARN", "[MP] 服务端暂未发现敌踪，请稍后再来询问")
+    XYJ.runner.release("暂未刷出目标")
   end
 end))
 
