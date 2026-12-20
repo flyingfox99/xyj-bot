@@ -1,0 +1,509 @@
+-- ~/xyj-bot/tasks/xue.lua
+-- 长安薛仁贵捉拿逃犯全自动任务模块（#xue [loop|cancel|stop]）
+-- 对标 xyj2026-ultimate: d/huanggong/npc/xuerengui.c + d/obj/bad.c + cmds/std/cut.c + adm/daemons/chard.c
+local Xue = {
+  state              = "IDLE", -- IDLE / TO_NPC / ASKING / TO_REGION / SEARCH / FIGHT / CUTTING / DELIVERING / RECOVER / WAIT_CD
+  loop_mode          = false,
+  at_npc             = false,
+  target             = nil,    -- { name = "...", id = "...", region = "..." }
+  timers             = {},
+  search_steps       = 0,
+  last_dir           = nil,
+  spawn_fail_retries = 0,
+  stats              = { done = 0, failed = 0 },
+  cfg = {
+    max_search_steps = 45,
+    search_step_sec  = 1.6,
+    cd_retry_sec     = 15,
+  },
+}
+
+-- fly changan (/d/city/center) -> /d/huanggong/damen (outdoors=1，领完可直接起飞)
+local PATH_TO_XUE = { "north", "north", "north", "north" }
+
+-- /d/obj/place.h 15 个区域名 -> regions.lua 别名或直飞兜底
+local REGION_ALIAS = {
+  ["乌鸡"]     = "乌鸡国",
+  ["车迟"]     = "车迟国",
+  ["高家庄"]   = "高老庄",
+  ["灌江"]     = "梅山",
+  ["开封城西"] = "开封",
+  ["开封城东"] = "开封",
+}
+
+local REGION_FALLBACK = {
+  ["长安城南"] = { hub = "changan", entry = { "south", "south" } },
+  ["将军府"]   = { hub = "changan", entry = { "east", "east", "south", "south" } },
+  ["灌江"]     = { hub = "meishan", entry = {} },
+  ["开封城西"] = { hub = "kaifeng", entry = { "west" } },
+  ["开封城东"] = { hub = "kaifeng", entry = { "east" } },
+  ["高家庄"]   = { hub = "changan", entry = {} },
+}
+
+local OPPOSITE = {
+  north = "south", south = "north", east = "west", west = "east",
+  up = "down", down = "up", enter = "out", out = "enter",
+  northeast = "southwest", southwest = "northeast",
+  northwest = "southeast", southeast = "northwest",
+  northup = "southdown", southdown = "northup",
+  southup = "northdown", northdown = "southup",
+  eastup = "westdown", westdown = "eastup",
+  westup = "eastdown", eastdown = "westup",
+}
+
+local function clear_timers()
+  for k, id in pairs(Xue.timers) do
+    if id then killTimer(id) end
+    Xue.timers[k] = nil
+  end
+end
+
+local function set_timer(name, sec, fn)
+  if Xue.timers[name] then
+    killTimer(Xue.timers[name])
+    Xue.timers[name] = nil
+  end
+  Xue.timers[name] = XYJ.reg_timer(tempTimer(sec, function()
+    Xue.timers[name] = nil
+    fn()
+  end))
+end
+
+local function is_active()
+  return XYJ.runner and XYJ.runner.is_running("xue")
+end
+
+local function resolve_region(raw_name)
+  local mapped = REGION_ALIAS[raw_name] or raw_name
+  local reg = XYJ.regions and XYJ.regions.get(mapped) or nil
+  if reg and reg.hub then
+    return mapped, reg
+  end
+  local fb = REGION_FALLBACK[raw_name]
+  if fb then
+    return raw_name, fb
+  end
+  return raw_name, nil
+end
+
+local function shutdown(reason)
+  clear_timers()
+  Xue.state     = "IDLE"
+  Xue.loop_mode = false
+  Xue.at_npc    = false
+  if XYJ.fly      then XYJ.fly.cancel() end
+  if XYJ.walker   then XYJ.walker.stop() end
+  if XYJ.combat   and XYJ.combat.active then XYJ.combat.stop("薛仁贵模块退出") end
+  if XYJ.recovery and XYJ.recovery.active then XYJ.recovery.stop() end
+  XYJ.log("INFO", string.format("[Xue] 薛仁贵捉拿逃犯已关闭（累计交差 %d，失败 %d，原因：%s）",
+    Xue.stats.done, Xue.stats.failed, tostring(reason or "done")))
+end
+
+local goto_xue, ask_quest, goto_region, start_search, engage_target, do_cut_head, deliver_head, enter_recover
+
+goto_xue = function(after_fn)
+  if not is_active() then return end
+  clear_timers()
+  if Xue.at_npc then
+    after_fn()
+    return
+  end
+  Xue.state = "TO_NPC"
+  XYJ.log("INFO", "[Xue] 前往长安皇宫大门薛仁贵处 (fly changan -> north x4)...")
+
+  XYJ.fly.go("changan", function(ok, reason)
+    if not is_active() then return end
+    if not ok then
+      XYJ.log("WARN", "[Xue] 飞往长安失败：" .. tostring(reason))
+      XYJ.runner.release("飞行失败")
+      return
+    end
+    XYJ.walker.walk(PATH_TO_XUE, function(ok2, r2)
+      if not is_active() then return end
+      if not ok2 then
+        XYJ.log("WARN", "[Xue] 前往皇宫大门受阻：" .. tostring(r2))
+        XYJ.runner.release("寻路受阻")
+        return
+      end
+      Xue.at_npc = true
+      after_fn()
+    end)
+  end)
+end
+
+ask_quest = function()
+  if not is_active() then return end
+  clear_timers()
+  Xue.state = "ASKING"
+  XYJ.log("INFO", "[Xue] 正在向薛仁贵领取逃犯任务 -> ask xue about 逃犯")
+  XYJ.sender.send("ask xue about 逃犯")
+
+  set_timer("ask_timeout", 6, function()
+    if Xue.state == "ASKING" then
+      XYJ.log("WARN", "[Xue] 领取任务超时未收到回复，请确认薛仁贵是否在场")
+      XYJ.runner.release("领任务超时")
+    end
+  end)
+end
+
+goto_region = function()
+  local t = Xue.target
+  if not t or not is_active() then return end
+  clear_timers()
+  Xue.at_npc = false
+
+  local reg_key, reg = resolve_region(t.region)
+  if not reg or not reg.hub then
+    Xue.state = "SEARCH"
+    XYJ.log("WARN", string.format("[Xue] 目标区域【%s】无直飞枢纽！请手动前往（遇 %s 自动开打）", t.region, t.id))
+    return
+  end
+
+  t.patrol_key = reg_key
+  Xue.state = "TO_REGION"
+  XYJ.log("INFO", string.format("[Xue] 目标【%s(%s)】位于【%s】-> fly %s", t.name, t.id, t.region, reg.hub))
+
+  XYJ.fly.go(reg.hub, function(ok, reason)
+    if not is_active() then return end
+    if not ok then
+      XYJ.log("WARN", "[Xue] 飞往目标区域失败：" .. tostring(reason))
+      XYJ.runner.release("飞往区域失败")
+      return
+    end
+    if reg.entry and #reg.entry > 0 then
+      XYJ.walker.walk(reg.entry, function(ok2, r2)
+        if not is_active() then return end
+        if not ok2 then
+          XYJ.log("WARN", "[Xue] 进区路径受阻：" .. tostring(r2) .. "，保持遇怪侦测")
+          return
+        end
+        if Xue.state == "TO_REGION" then start_search() end
+      end)
+    else
+      set_timer("post_fly_search", 0.8, function()
+        if Xue.state == "TO_REGION" then start_search() end
+      end)
+    end
+  end)
+end
+
+start_search = function()
+  if not is_active() or not Xue.target then return end
+  clear_timers()
+  Xue.state = "SEARCH"
+  Xue.search_steps = 0
+  Xue.last_dir = nil
+
+  local pkey = Xue.target.patrol_key or Xue.target.region
+  if XYJ.regions and XYJ.regions.start_patrol(pkey, function(ok, reason)
+    if not is_active() or Xue.state ~= "SEARCH" then return end
+    if ok then
+      XYJ.log("WARN", string.format("[Xue] 已巡逻完【%s】未见 %s，请手动寻找或 8 分钟后重接",
+        Xue.target.region, Xue.target.id))
+      XYJ.runner.release("巡逻未找到逃犯")
+    else
+      XYJ.log("WARN", "[Xue] 巡逻中断 (" .. tostring(reason) .. ")，保持遇怪侦测")
+    end
+  end) then
+    return
+  end
+
+  -- 兜底防回头搜索
+  local empty_exits = 0
+  local function step()
+    if Xue.state ~= "SEARCH" then return end
+    if Xue.search_steps >= Xue.cfg.max_search_steps then
+      XYJ.log("WARN", string.format("[Xue] 已搜寻 %d 步未找到 %s，暂停交还人工", Xue.search_steps, Xue.target.id))
+      XYJ.runner.release("搜寻超时")
+      return
+    end
+    local exits = XYJ.walker and XYJ.walker.last_exits or {}
+    if #exits == 0 then
+      empty_exits = empty_exits + 1
+      if empty_exits >= 2 then
+        XYJ.log("WARN", "[Xue] 当前房间无出口，已熔断停步")
+        XYJ.runner.release("无出口熔断")
+        return
+      end
+      XYJ.sender.send("look")
+      set_timer("search", 2.0, step)
+      return
+    end
+    empty_exits = 0
+    local back = Xue.last_dir and OPPOSITE[Xue.last_dir] or nil
+    local pool = {}
+    for _, d in ipairs(exits) do if d ~= back then table.insert(pool, d) end end
+    if #pool == 0 then pool = exits end
+    local dir = pool[math.random(1, #pool)]
+    Xue.last_dir = dir
+    Xue.search_steps = Xue.search_steps + 1
+    XYJ.sender.send(dir)
+    set_timer("search", Xue.cfg.search_step_sec, step)
+  end
+  set_timer("search", 0.8, step)
+end
+
+do_cut_head = function()
+  if not is_active() then return end
+  clear_timers()
+  Xue.state = "CUTTING"
+  XYJ.log("OK", "[Xue] 逃犯已伏诛！立刻割取头颅 -> cut corpse")
+  XYJ.sender.send("cut corpse", true)
+
+  set_timer("cut_timeout", 5, function()
+    if is_active() and Xue.state == "CUTTING" then
+      XYJ.log("WARN", "[Xue] 割头超时未收到反馈（请确认装备了刀/剑且尸体在场），已暂停交还人工")
+      Xue.stats.failed = Xue.stats.failed + 1
+      XYJ.runner.release("割头超时")
+    end
+  end)
+end
+
+deliver_head = function()
+  if not is_active() then return end
+  clear_timers()
+  Xue.state = "DELIVERING"
+  Xue.at_npc = false
+  XYJ.log("OK", "[Xue] 已取得逃犯头颅！火速返回皇宫大门交差（180 秒腐烂倒计时内）...")
+
+  goto_xue(function()
+    if not is_active() then return end
+    Xue.state = "DELIVERING"
+    XYJ.sender.send("give toulu to xue")
+    set_timer("deliver_timeout", 6, function()
+      if is_active() and Xue.state == "DELIVERING" then
+        XYJ.log("WARN", "[Xue] 交差超时未收到薛仁贵奖励反馈，请人工核查头颅状态")
+        Xue.stats.failed = Xue.stats.failed + 1
+        XYJ.runner.release("交差超时")
+      end
+    end)
+  end)
+end
+
+engage_target = function()
+  if not is_active() or not Xue.target or Xue.state == "FIGHT" then return end
+  clear_timers()
+  XYJ.sender.clear()
+  if XYJ.walker then XYJ.walker.stop() end
+
+  Xue.state = "FIGHT"
+  local t = Xue.target
+  XYJ.log("OK", string.format("[Xue] 锁定逃犯 %s(%s)！转交战斗引擎开杀", t.name, t.id))
+
+  XYJ.combat.engage(t.id, { kill_mode = true, follow = true }, function(ok, reason)
+    if not is_active() or Xue.state ~= "FIGHT" then return end
+    if ok then
+      set_timer("pre_cut", 0.5, function()
+        if is_active() and Xue.state == "FIGHT" then do_cut_head() end
+      end)
+    else
+      XYJ.log("WARN", "[Xue] 战斗中止 (" .. tostring(reason) .. ")，已交还人工")
+      Xue.stats.failed = Xue.stats.failed + 1
+      XYJ.runner.release("战斗中止: " .. tostring(reason))
+    end
+  end)
+end
+
+enter_recover = function()
+  if not is_active() then return end
+  clear_timers()
+  Xue.state  = "RECOVER"
+  Xue.target = nil
+  XYJ.log("INFO", "[Xue] 任务交差完成，恢复状态...")
+
+  XYJ.recovery.start(function()
+    if not is_active() then return end
+    if Xue.loop_mode then
+      XYJ.log("OK", "[Xue] 状态已满，继续领取下一单逃犯任务")
+      goto_xue(ask_quest)
+    else
+      XYJ.log("OK", "[Xue] 单次薛仁贵逃犯任务圆满完成")
+      XYJ.runner.release("单次逃犯任务完成")
+    end
+  end)
+end
+
+-- ======================== 公开控制接口 ========================
+
+function Xue.start(mode)
+  if not XYJ.status or XYJ.status.data.updated_at == 0 then
+    XYJ.log("WARN", "[Xue] 请先执行 #sync 同步角色档案与技能（注意：割头需装备刀或剑）")
+    return
+  end
+
+  XYJ.runner.acquire("xue", shutdown)
+  Xue.loop_mode          = (mode == "loop")
+  Xue.at_npc             = false
+  Xue.target             = nil
+  Xue.spawn_fail_retries = 0
+
+  XYJ.log("OK", string.format("[Xue] 启动薛仁贵捉拿逃犯（模式：%s，提示：请确保持刀或剑以便 cut corpse）",
+    Xue.loop_mode and "循环" or "单次"))
+  goto_xue(ask_quest)
+end
+
+function Xue.cancel()
+  Xue.target = nil
+  if is_active() then
+    XYJ.log("WARN", "[Xue] 服务端薛仁贵无主动 cancel 接口（8 分钟后自动超时可重领），已中止当前任务")
+    XYJ.runner.release("用户取消逃犯任务")
+  else
+    XYJ.log("INFO", "[Xue] 当前无运行中的薛仁贵任务（服务端逃犯单 8 分钟后自动过期）")
+  end
+end
+
+function Xue.stop()
+  if is_active() then
+    XYJ.runner.release("手动停止")
+  else
+    shutdown("手动停止")
+  end
+end
+
+-- ======================== 精确触发器 ========================
+
+-- 1. 薛仁贵派发新逃犯
+XYJ.reg_trigger(tempRegexTrigger("现有(.+)\\(([A-Za-z0-9_ -]+)\\)流窜到(.+)一带滋扰民众，", function()
+  if not is_active() or Xue.state ~= "ASKING" then return end
+  clear_timers()
+  Xue.spawn_fail_retries = 0
+  Xue.target = {
+    name   = matches[2]:gsub("^%s+", ""):gsub("%s+$", ""),
+    id     = matches[3]:lower():gsub("^%s+", ""):gsub("%s+$", ""),
+    region = matches[4]:gsub("^%s+", ""):gsub("%s+$", ""),
+  }
+  goto_region()
+end))
+
+-- 2. 身上已有未完成逃犯 -> 自动续追
+XYJ.reg_trigger(tempRegexTrigger("不是让你替我抓回(.+)的(.+)\\(([A-Za-z0-9_ -]+)\\)么？", function()
+  if not is_active() or Xue.state ~= "ASKING" then return end
+  clear_timers()
+  Xue.spawn_fail_retries = 0
+  Xue.target = {
+    region = matches[2]:gsub("^%s+", ""):gsub("%s+$", ""),
+    name   = matches[3]:gsub("^%s+", ""):gsub("%s+$", ""),
+    id     = matches[4]:lower():gsub("^%s+", ""):gsub("%s+$", ""),
+  }
+  XYJ.log("INFO", string.format("[Xue] 检测到未完成逃犯【%s(%s)】位于【%s】，自动续追！",
+    Xue.target.name, Xue.target.id, Xue.target.region))
+  goto_region()
+end))
+
+-- 3. 冷却中（60 秒）
+XYJ.reg_trigger(tempRegexTrigger("有劳您了，您先休息一下吧！", function()
+  if not is_active() or Xue.state ~= "ASKING" then return end
+  clear_timers()
+  if Xue.loop_mode then
+    Xue.state = "WAIT_CD"
+    XYJ.log("INFO", string.format("[Xue] 逃犯任务冷却中，%d 秒后自动重试...", Xue.cfg.cd_retry_sec))
+    set_timer("cd_wait", Xue.cfg.cd_retry_sec, ask_quest)
+  else
+    XYJ.log("WARN", "[Xue] 逃犯任务冷却尚未结束，请稍后再试")
+    XYJ.runner.release("任务冷却中")
+  end
+end))
+
+-- 4. 门槛不符（官职 > 300 或武学 < 10 万）
+XYJ.reg_trigger(tempRegexTrigger("(?:不敢有劳大驾。|我怎么能放心你去呢？)", function()
+  if is_active() and Xue.state == "ASKING" then
+    XYJ.log("WARN", "[Xue] 角色条件不满足薛仁贵任务要求（需武学 ≥ 10 万且官职 ≤ 300）")
+    XYJ.runner.release("不满足领单条件")
+  end
+end))
+
+-- 5. 2026 刷房失败回滚兜底
+XYJ.reg_trigger(tempRegexTrigger("眼下暂无逃犯踪迹，请稍后再来询问。", function()
+  if not is_active() or Xue.state ~= "ASKING" then return end
+  clear_timers()
+  if Xue.loop_mode then
+    Xue.spawn_fail_retries = (Xue.spawn_fail_retries or 0) + 1
+    if Xue.spawn_fail_retries <= 3 then
+      XYJ.log("INFO", string.format("[Xue] 服务端暂未刷出逃犯，6 秒后重试 (%d/3)...", Xue.spawn_fail_retries))
+      set_timer("spawn_retry", 6, ask_quest)
+    else
+      XYJ.log("WARN", "[Xue] 连续 3 次未能刷出逃犯，已暂停并交还人工")
+      XYJ.runner.release("连续刷怪失败超限")
+    end
+  else
+    XYJ.log("WARN", "[Xue] 眼下暂无逃犯踪迹，请稍后再试")
+    XYJ.runner.release("暂未刷出逃犯")
+  end
+end))
+
+-- 6. 房间物件栏实时侦测逃犯（核验英文 ID 且优先匹配己方角色名，避免误杀他人逃犯）
+XYJ.reg_trigger(tempRegexTrigger("^  (.+)\\(([A-Za-z0-9_ -]+)\\)", function()
+  if not is_active() or not Xue.target then return end
+  if Xue.state ~= "SEARCH" and Xue.state ~= "TO_REGION" then return end
+  local seen_name = matches[2]
+  local seen_id   = matches[3]:lower():gsub("^%s+", ""):gsub("%s+$", "")
+  if seen_id ~= Xue.target.id then return end
+  local my_name = XYJ.status and XYJ.status.data and XYJ.status.data.name or nil
+  if my_name and my_name ~= "" and not seen_name:find(my_name, 1, true) then
+    return
+  end
+  engage_target()
+end))
+
+-- 7. 割头成功 / 背包满落地补拾 / 未装备刀剑报错
+XYJ.reg_trigger(tempRegexTrigger("你身上负重已满，头颅滚落在了地上，请及时拾取！", function()
+  if is_active() and (Xue.state == "CUTTING" or Xue.state == "DELIVERING") then
+    XYJ.log("WARN", "[Xue] 背包负重已满导致头颅落地，尝试补发 get toulu...")
+    XYJ.sender.send("get toulu", true)
+  end
+end))
+
+XYJ.reg_trigger(tempRegexTrigger("嚓地一下，把.+的头砍了下来。", function()
+  if is_active() and Xue.state == "CUTTING" then
+    clear_timers()
+    set_timer("post_cut_deliver", 0.6, deliver_head)
+  end
+end))
+
+XYJ.reg_trigger(tempRegexTrigger("(?:你应该找把剑，或是刀什么的。|你应该先有武器。)", function()
+  if is_active() and Xue.state == "CUTTING" then
+    clear_timers()
+    Xue.stats.failed = Xue.stats.failed + 1
+    XYJ.log("WARN", "[Xue] 割头失败：必须装备刀(blade)或剑(sword)类兵器！请换武器后手动 cut corpse 并交差")
+    XYJ.runner.release("缺少刀剑无法割头")
+  end
+end))
+
+XYJ.reg_trigger(tempRegexTrigger("(?:那已是腐烂的尸体了。|这里没有这个死人。|那是不是完整的尸体。)", function()
+  if is_active() and Xue.state == "CUTTING" then
+    clear_timers()
+    Xue.stats.failed = Xue.stats.failed + 1
+    XYJ.log("WARN", "[Xue] 尸体不存在或已腐烂，无法割取头颅")
+    XYJ.runner.release("无法割取头颅")
+  end
+end))
+
+-- 8. 头颅腐烂保护（180 秒超期）
+XYJ.reg_trigger(tempRegexTrigger("的头颅开始腐烂了，发出一股难闻的恶臭。", function()
+  if is_active() and Xue.state == "DELIVERING" then
+    clear_timers()
+    Xue.stats.failed = Xue.stats.failed + 1
+    XYJ.log("WARN", "[Xue] 头颅在交差前已腐烂失效，中止本单交差")
+    XYJ.runner.release("头颅已腐烂")
+  end
+end))
+
+-- 9. 薛仁贵验收成功 / 拒收反馈
+XYJ.reg_trigger(tempRegexTrigger("薛仁贵点点头：不错，应该奖励。", function()
+  if not is_active() then return end
+  clear_timers()
+  Xue.stats.done = Xue.stats.done + 1
+  XYJ.log("OK", string.format("[Xue] 第 %d 单逃犯交差成功！官职 +1", Xue.stats.done))
+  set_timer("post_reward", 0.8, enter_recover)
+end))
+
+XYJ.reg_trigger(tempRegexTrigger("(?:薛仁贵摇了摇头：我可没派你去捉拿什么逃犯。|薛仁贵怒道：你竟敢糊弄我！|薛仁贵大怒：不是你杀的也敢拿来)", function()
+  if is_active() and Xue.state == "DELIVERING" then
+    clear_timers()
+    Xue.stats.failed = Xue.stats.failed + 1
+    XYJ.log("WARN", "[Xue] 薛仁贵拒收头颅，请检查背包头颅名称与任务状态")
+    XYJ.runner.release("薛仁贵拒收头颅")
+  end
+end))
+
+return Xue
