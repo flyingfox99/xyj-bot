@@ -39,7 +39,7 @@ end
 
 XYJ = {
   root = ROOT,
-  version = "0.1.0",
+  version = "1.0.0",
   handles = { triggers = {}, timers = {}, aliases = {} },
   state = {},
   modules = {},
@@ -70,6 +70,7 @@ function XYJ.reg_alias(id)
 end
 
 function XYJ.cleanup()
+  if XYJ.ui and XYJ.ui.destroy then pcall(XYJ.ui.destroy) end
   for _, id in ipairs(XYJ.handles.triggers) do killTrigger(id) end
   for _, id in ipairs(XYJ.handles.timers) do killTimer(id) end
   for _, id in ipairs(XYJ.handles.aliases) do killAlias(id) end
@@ -172,7 +173,16 @@ XYJ.reg_alias(tempAlias("^#fight(?:\\s+(\\S+))?$", function()
 end))
 XYJ.reg_alias(tempAlias("^#ytg(?:\\s+(\\S+))?$",    function() handle_mieyao("ytg", matches[2]) end))
 XYJ.reg_alias(tempAlias("^#lijing(?:\\s+(\\S+))?$", function() handle_mieyao("lijing", matches[2]) end))
-XYJ.reg_alias(tempAlias("^#ui$", function() XYJ.ui.toggle() end))
+XYJ.reg_alias(tempAlias("^#(?:ui|panel)(?:\\s+(\\S+))?$", function()
+  local arg = matches[2] and matches[2]:lower() or ""
+  if arg == "on" or arg == "show" then
+    XYJ.ui.set_visible(true)
+  elseif arg == "off" or arg == "hide" then
+    XYJ.ui.set_visible(false)
+  else
+    XYJ.ui.toggle()
+  end
+end))
 
 -- 手动步进测试：#walk @push_jingji;westup 或 #walk east;east;enter
 XYJ.reg_alias(tempAlias("^#walk\\s+(.+)$", function()
@@ -384,43 +394,43 @@ end))
   end))
 
 
--- 注册当前与规划指令说明
-XYJ.help.register("core",   "#help [分类]",   "查看指令帮助（分类: core/assist/nav/combat/task）", true)
-XYJ.help.register("core",   "#reload",        "热重载全部外置 Lua 脚本（不掉线）", true)
-XYJ.help.register("core",   "#stop",          "全局急停：清空队列并中止所有自动动作", true)
-XYJ.help.register("core",   "#sync",          "同步角色门派、技能、激发与气血状态", true)
-XYJ.help.register("core",   "#stat",          "显示角色实时状态卡片", true)
-XYJ.help.register("core",   "#moves",         "按当前门派+激发筛选可用法术与绝招", true)
-XYJ.help.register("core",   "#task",          "查看当前独占运行的任务模块", true)
-XYJ.help.register("core",   "#ui", "显示或隐藏右侧状态与任务信息面板", true)
+-- 注册当前与规划指令说明（与全部 # 别名 100% 对应）
+XYJ.help.register("core",   "#help [分类]",               "查看帮助（core/assist/nav/combat/train/task）", true)
+XYJ.help.register("core",   "#reload",                    "热重载全部外置 Lua 脚本并无残影重建面板", true)
+XYJ.help.register("core",   "#stop",                      "全局急停：清空队列并中止所有自动动作", true)
+XYJ.help.register("core",   "#sync",                      "同步角色门派、技能、激发与气血状态", true)
+XYJ.help.register("core",   "#stat",                      "显示 76 列角色实时状态卡片", true)
+XYJ.help.register("core",   "#moves",                     "按当前门派+激发筛选可用法术与绝招", true)
+XYJ.help.register("core",   "#task",                      "查看当前独占运行的任务模块与耗时", true)
+XYJ.help.register("core",   "#panel / #ui [on|off]",      "显示、隐藏或切换右侧状态与任务监控面板", true)
 
-XYJ.help.register("assist", "#rec",           "一键自动疗伤/回血/打坐/冥思至满状态", true)
-XYJ.help.register("assist", "#rec stop",      "手动停止自动恢复", true)
+XYJ.help.register("assist", "#rec",                       "一键自动疗伤/回血/打坐/冥思至满状态", true)
+XYJ.help.register("assist", "#rec stop",                  "手动停止自动恢复", true)
 
-XYJ.help.register("nav",    "#fly <地名>",  "校验状态并飞行到指定枢纽", true)
-XYJ.help.register("nav",    "#back",        "安全返回长安中心复位", true)
-XYJ.help.register("nav",    "#walk <路径|stop>", "按分号分隔路径自动步进（支持开门/机关/清障）", true)
-XYJ.help.register("nav",    "#patrol <区域名>",  "原地测试指定区域的巡逻与机关路径", true)
+XYJ.help.register("nav",    "#fly <地名>",                "校验状态并腾云飞行到指定枢纽", true)
+XYJ.help.register("nav",    "#back",                      "安全返回长安中心复位", true)
+XYJ.help.register("nav",    "#walk <路径|stop>",          "按逗号 , 分隔路径自动步进（支持开门/清障）", true)
+XYJ.help.register("nav",    "#patrol <区域名>",           "原地测试指定区域的巡逻与机关路径", true)
 
-XYJ.help.register("combat", "#fight [目标]",  "按可用招式表半自动辅助施法/出招", true)
-XYJ.help.register("combat", "#combo [set 招式1;招式2|auto]", "查看或自定义战斗连招顺序（自动保存）", true)
+XYJ.help.register("combat", "#fight [目标|stop]",         "按可用招式表半自动辅助施法/出招/追击", true)
+XYJ.help.register("combat", "#combo [set 招1,招2|auto]",  "查看或自定义连招顺序（逗号分隔，自动保存）", true)
 
-XYJ.help.register("task",   "#dz [目标上限|stop]", "自动打坐提升内力（自适应永动/回血）", true)
-XYJ.help.register("task",   "#ms [目标上限|stop]", "自动冥思提升法力（自适应永动/睡眠）", true)
-XYJ.help.register("task",   "#read <书ID> [目标级]", "循环读书（自动 exert/dazuo/sleep 续航）", true)
-XYJ.help.register("task",   "#learn <师父ID> <技能:级,...>", "循环向师父学艺（支持多技能队列）", true)
-XYJ.help.register("task",   "#baihua go",     "自动飞蓬莱过红颜洞并跳入百花谷", true)
-XYJ.help.register("task",   "#baihua [loop]", "百花谷吃花（默认单次，加 loop 循环，#baihua stop 停）", true)
-XYJ.help.register("task",   "#ytg [loop]",    "袁天罡灭妖任务（单次/循环）", true)
-XYJ.help.register("task",   "#lijing [loop]", "李靖任务（单次/循环）", true)
-XYJ.help.register("task",   "#mp [loop|简码]", "经典 9 门派任务（自动识别，可选 wzg/fc/moon/putuo/ghost/dragon/wdd/xs/jjf）", true)
-XYJ.help.register("task",   "#rulai [loop]",  "如来任务（单次/循环）", true)
-XYJ.help.register("task",   "#kf [loop|reward|cancel|stop]", "开封府买物 Quest / 三心宫洗牌 / 皇宫请赏", true)
-XYJ.help.register("task",   "#xue [loop|cancel|stop]", "长安薛仁贵捉拿逃犯（需持刀/剑割头交差）", true)
-XYJ.help.register("task",   "#zk [loop|cancel|stop]", "长安钟馗捉鬼（领符巡逻按描述匹配 burn seal 交差）", true)
-XYJ.help.register("task",   "#ld [loop|stop]", "神农岛炼丹（买药锄/药圃采药/清百草仙/丹房炼丹）", true)
-XYJ.help.register("task",   "#farm [gold|gear|list|stop]", "片区刷金卖装存钱 / 定点刷极品装（#farm list 查看）", true)
-XYJ.help.register("task",   "#train sleep/chunk ...", "设置门派睡房往返路径 / 单次打坐冥思步长", true)
+XYJ.help.register("train",  "#dz [目标上限|stop]",        "自动打坐提升内力（自适应永动/回血）", true)
+XYJ.help.register("train",  "#ms [目标上限|stop]",        "自动冥思提升法力（自适应永动/睡眠）", true)
+XYJ.help.register("train",  "#read <书ID> [目标级|stop]", "循环读书（自动 exert/dazuo/sleep 续航）", true)
+XYJ.help.register("train",  "#learn <师父> <技能:级,...>","循环向师父学艺（逗号分隔多技能队列）", true)
+XYJ.help.register("train",  "#train chunk/sleep ...",     "设置打坐冥思步长或门派睡房往返路径", true)
+
+XYJ.help.register("task",   "#baihua [go|loop|stop]",     "蓬莱百花谷入谷与吃花循环（须在谷内启动）", true)
+XYJ.help.register("task",   "#ytg [loop|cancel|search|stop]",    "袁天罡灭妖（低中阶，道行武学均值≤50万）", true)
+XYJ.help.register("task",   "#lijing [loop|cancel|search|stop]", "天廷李靖灭妖（全阶通用，自动登台巡逻）", true)
+XYJ.help.register("task",   "#mp [loop|cancel|stop|简码]","经典9门派灭妖（wzg/fc/moon/putuo/ghost/dragon/wdd/xs/jjf）", true)
+XYJ.help.register("task",   "#rulai [loop|cancel|chan|stop]",    "灵山如来任务（杀/擒/降/劝 + 禅房参悟）", true)
+XYJ.help.register("task",   "#kf [loop|reward|cancel|stop]",     "开封府买物 Quest / 三心宫洗牌 / 皇宫请赏", true)
+XYJ.help.register("task",   "#xue [loop|cancel|stop]",    "长安薛仁贵抓逃犯（需刀/剑、武学≥10万、官职≤300）", true)
+XYJ.help.register("task",   "#zk / #zhongkui [loop|cancel|stop]","长安钟馗捉鬼（领符巡逻匹配 burn seal 交差）", true)
+XYJ.help.register("task",   "#ld / #liandan [loop|stop]", "神农岛炼丹（需武学≥30万/已学潜能≥20万/50两银）", true)
+XYJ.help.register("task",   "#farm <gold|gear|list|stop>","片区刷金自动卖装存钱 / 定点刷装（#farm list）", true)
 
 
-XYJ.log("OK", "XYJ Bot v0.2.1 加载完成 | 输入 #help 查看全部指令")
+XYJ.log("OK", "XYJ Bot v1.0.0 加载完成 | 输入 #help 查看全部指令")

@@ -1,5 +1,5 @@
 -- ~/xyj-bot/ui/panel.lua
--- Mudlet Geyser 右侧停靠信息面板（精简实战版）
+-- Mudlet Geyser 右侧停靠信息面板（高对比度暗色主题 + 活动任务聚焦 + 12键快捷网格）
 local Panel = {
   visible        = true,
   width          = 360,
@@ -11,11 +11,28 @@ local Panel = {
 
 local FONT_UI = '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif'
 
-local function cleanup_old()
-  if _G._XYJ_PANEL_ROOT then
-    pcall(function() _G._XYJ_PANEL_ROOT:hide() end)
-    _G._XYJ_PANEL_ROOT = nil
+-- UTF-8 安全截断（按字符数，绝不截断半个汉字）
+local function trunc_utf8(s, max_chars)
+  if type(s) ~= "string" then return "-" end
+  local count, i, len = 0, 1, #s
+  while i <= len do
+    local b = s:byte(i)
+    local step = 1
+    if b >= 240 then step = 4
+    elseif b >= 224 then step = 3
+    elseif b >= 192 then step = 2 end
+    count = count + 1
+    if count > max_chars then
+      return s:sub(1, i - 1) .. "..."
+    end
+    i = i + step
   end
+  return s
+end
+
+local function html_escape(s)
+  if type(s) ~= "string" then return "-" end
+  return (s:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
 end
 
 local function fmt_dur(sec)
@@ -26,9 +43,41 @@ local function fmt_dur(sec)
   return string.format("%ds", s)
 end
 
+local function fmt_num(n)
+  n = tonumber(n) or 0
+  if n >= 10000 then
+    return string.format("%.1f万", n / 10000)
+  end
+  return tostring(math.floor(n))
+end
+
+local function cleanup_old()
+  if _G._XYJ_PANEL_TIMER then
+    pcall(killTimer, _G._XYJ_PANEL_TIMER)
+    _G._XYJ_PANEL_TIMER = nil
+  end
+  if type(_G._XYJ_PANEL_WIDGETS) == "table" then
+    for _, w in pairs(_G._XYJ_PANEL_WIDGETS) do
+      pcall(function() if w and w.hide then w:hide() end end)
+    end
+    _G._XYJ_PANEL_WIDGETS = nil
+  end
+  if _G._XYJ_PANEL_ROOT then
+    pcall(function() _G._XYJ_PANEL_ROOT:hide() end)
+    _G._XYJ_PANEL_ROOT = nil
+  end
+  Panel.root = nil
+  Panel.widgets = {}
+  Panel.timer = nil
+end
+
+function Panel.destroy()
+  cleanup_old()
+end
+
 local function gauge_html(text)
   return string.format(
-    "<span style='font-family:%s; font-size:15px; font-weight:700; color:#f8fafc;'>&nbsp;%s</span>",
+    "<span style='font-family:%s; font-size:14px; font-weight:700; color:#f8fafc;'>&nbsp;%s</span>",
     FONT_UI, text
   )
 end
@@ -39,7 +88,7 @@ local function make_gauge(parent, name, y_px, fg_color, bg_color)
     x      = "12px",
     y      = y_px .. "px",
     width  = "-12px",
-    height = "30px",
+    height = "28px",
   }, parent)
   g.front:setStyleSheet(string.format(
     "background-color: %s; border-radius: 5px; border: 1px solid #334155;", fg_color))
@@ -51,13 +100,35 @@ local function make_gauge(parent, name, y_px, fg_color, bg_color)
   return g
 end
 
-local function make_btn(parent, name, x_pct, y_px, w_pct, label, bg, hover, fn)
+local function make_card(parent, name, y_px, h_px, align, pad)
+  local c = Geyser.Label:new({
+    name   = name,
+    x      = "12px",
+    y      = y_px .. "px",
+    width  = "-12px",
+    height = h_px .. "px",
+  }, parent)
+  c:setStyleSheet(string.format([[
+    QLabel {
+      background-color: #1e293b;
+      color: #e2e8f0;
+      border-radius: 6px;
+      border: 1px solid #334155;
+      padding: %s;
+      font-family: %s;
+      qproperty-alignment: '%s';
+    }
+  ]], pad or "8px 10px", FONT_UI, align or "AlignTop | AlignLeft"))
+  return c
+end
+
+local function make_btn(parent, name, x_px, y_px, w_px, label, bg, hover, fn)
   local b = Geyser.Label:new({
     name   = name,
-    x      = x_pct,
+    x      = x_px .. "px",
     y      = y_px .. "px",
-    width  = w_pct,
-    height = "40px",
+    width  = w_px .. "px",
+    height = "34px",
   }, parent)
   b:setStyleSheet(string.format([[
     QLabel {
@@ -70,10 +141,11 @@ local function make_btn(parent, name, x_pct, y_px, w_pct, label, bg, hover, fn)
     }
     QLabel::hover {
       background-color: %s;
+      border: 1px solid #94a3b8;
     }
   ]], bg, FONT_UI, hover))
   b:echo(string.format(
-    "<center><span style='font-family:%s; font-size:15px; font-weight:700; color:#f8fafc;'>%s</span></center>",
+    "<center><span style='font-family:%s; font-size:13px; font-weight:700; color:#f8fafc;'>%s</span></center>",
     FONT_UI, label
   ))
   b:setClickCallback(function() pcall(fn) end)
@@ -102,256 +174,269 @@ function Panel.build()
   _G._XYJ_PANEL_ROOT = root
   Panel.root = root
 
-  local bg = Geyser.Label:new({
+  local all_w = {}
+  local function track(w)
+    table.insert(all_w, w)
+    return w
+  end
+
+  local bg = track(Geyser.Label:new({
     name = pfx .. "bg", x = 0, y = 0, width = "100%", height = "100%",
-  }, root)
+  }, root))
   bg:setStyleSheet("background-color: #0f172a; border-left: 2px solid #334155;")
 
-  -- 1. 顶部角色标题栏 (y: 12..58)
-  local header = Geyser.Label:new({
-    name = pfx .. "hdr", x = "12px", y = "12px", width = "-12px", height = "46px",
-  }, root)
-  header:setStyleSheet(string.format([[
-    QLabel {
-      background-color: #1e293b;
-      color: #e2e8f0;
-      border-radius: 6px;
-      border: 1px solid #334155;
-      padding: 6px 12px;
-      font-family: %s;
-      qproperty-alignment: 'AlignVCenter | AlignLeft';
-    }
-  ]], FONT_UI))
+  -- 1. 顶部角色档案栏 (y: 10..62, h: 52)
+  local header = track(make_card(root, pfx .. "hdr", 10, 52, "AlignVCenter | AlignLeft", "6px 10px"))
 
-  -- 2. 四维进度条 (y: 68..212)
-  local g_kee   = make_gauge(root, pfx .. "kee",   68,  "#dc2626", "#3f1d1d")
-  local g_sen   = make_gauge(root, pfx .. "sen",   106, "#2563eb", "#172554")
-  local g_force = make_gauge(root, pfx .. "force", 144, "#d97706", "#422006")
-  local g_mana  = make_gauge(root, pfx .. "mana",  182, "#7c3aed", "#2e1065")
+  -- 2. 四维进度条 (y: 70..200, 4x28px + 6px 间距)
+  local g_kee   = track(make_gauge(root, pfx .. "kee",   70,  "#dc2626", "#3f1d1d"))
+  local g_sen   = track(make_gauge(root, pfx .. "sen",   104, "#0284c7", "#0c2a42"))
+  local g_force = track(make_gauge(root, pfx .. "force", 138, "#d97706", "#422006"))
+  local g_mana  = track(make_gauge(root, pfx .. "mana",  172, "#7c3aed", "#2e1065"))
 
-  -- 3. 食水状态条 (y: 222..266)
-  local food_box = Geyser.Label:new({
-    name = pfx .. "food", x = "12px", y = "222px", width = "-12px", height = "44px",
-  }, root)
-  food_box:setStyleSheet(string.format([[
-    QLabel {
-      background-color: #1e293b;
-      color: #cbd5e1;
-      border-radius: 6px;
-      border: 1px solid #334155;
-      padding: 6px 12px;
-      font-family: %s;
-      qproperty-alignment: 'AlignVCenter | AlignLeft';
-    }
-  ]], FONT_UI))
+  -- 3. 食水状态条 (y: 208..244, h: 36)
+  local food_box = track(make_card(root, pfx .. "food", 208, 36, "AlignVCenter | AlignLeft", "4px 10px"))
 
-  -- 4. 吃花统计卡片 (y: 276..390)
-  local baihua_box = Geyser.Label:new({
-    name = pfx .. "baihua", x = "12px", y = "276px", width = "-12px", height = "114px",
-  }, root)
-  baihua_box:setStyleSheet(string.format([[
-    QLabel {
-      background-color: #1e293b;
-      color: #e2e8f0;
-      border-radius: 6px;
-      border: 1px solid #334155;
-      padding: 10px 12px;
-      font-family: %s;
-      qproperty-alignment: 'AlignTop | AlignLeft';
-    }
-  ]], FONT_UI))
+  -- 4. 活动任务聚焦卡片 (y: 252..412, h: 160)
+  local task_box = track(make_card(root, pfx .. "task", 252, 160, "AlignTop | AlignLeft", "9px 11px"))
 
-  -- 5. 杀怪信息卡片 (y: 400..560)
-  local hunt_box = Geyser.Label:new({
-    name = pfx .. "hunt", x = "12px", y = "400px", width = "-12px", height = "160px",
-  }, root)
-  hunt_box:setStyleSheet(string.format([[
-    QLabel {
-      background-color: #1e293b;
-      color: #e2e8f0;
-      border-radius: 6px;
-      border: 1px solid #334155;
-      padding: 10px 12px;
-      font-family: %s;
-      qproperty-alignment: 'AlignTop | AlignLeft';
-    }
-  ]], FONT_UI))
+  -- 5. 全模块累计战绩简栏 (y: 420..494, h: 74)
+  local stats_box = track(make_card(root, pfx .. "stats", 420, 74, "AlignVCenter | AlignLeft", "6px 10px"))
 
-  -- 6. 底部 4 个快捷控制按钮 (y: 572..662)
-  make_btn(root, pfx .. "b_sync", "4%",  572, "44%", "同步 #sync", "#334155", "#475569", function()
-    XYJ.sender.send_batch({ "score", "skills", "enable", "hp" })
-  end)
-  make_btn(root, pfx .. "b_rec",  "52%", 572, "44%", "恢复 #rec",  "#0f766e", "#115e59", function()
-    if XYJ.recovery then XYJ.recovery.start() end
-  end)
-  make_btn(root, pfx .. "b_help", "4%",  622, "44%", "帮助 #help", "#334155", "#475569", function()
-    if XYJ.help then XYJ.help.show() end
-  end)
-  make_btn(root, pfx .. "b_stop", "52%", 622, "44%", "急停 #stop", "#b91c1c", "#991b1b", function()
-    XYJ.stop_all("面板一键急停")
-  end)
+  -- 6. 快捷操作按钮网格 (4 行 × 3 列 = 12 键, y: 504..658, 每键 108×34px, 间距 6px)
+  local col_x = { 12, 126, 240 }
+  local row_y = { 504, 544, 584, 624 }
+  local btn_w = 108
 
+  local buttons = {
+    -- 第 1 行：核心控制
+    { 1, 1, "b_sync",   "同步 #sync",   "#334155", "#475569", function()
+      XYJ.sender.send_batch({ "score", "skills", "enable", "hp" })
+    end },
+    { 1, 2, "b_rec",    "恢复 #rec",    "#0f766e", "#115e59", function()
+      if XYJ.recovery then XYJ.recovery.start() end
+    end },
+    { 1, 3, "b_stop",   "急停 #stop",   "#b91c1c", "#dc2626", function()
+      XYJ.stop_all("面板一键急停")
+    end },
+    -- 第 2 行：常规灭妖与如来
+    { 2, 1, "b_mp",     "师门 #mp",     "#334155", "#475569", function()
+      if XYJ.menpai then XYJ.menpai.start("once") end
+    end },
+    { 2, 2, "b_lijing", "灭妖 #lijing", "#334155", "#475569", function()
+      if XYJ.mieyao then XYJ.mieyao.start("lijing", "once") end
+    end },
+    { 2, 3, "b_rulai",  "如来 #rulai",  "#334155", "#475569", function()
+      if XYJ.rulai then XYJ.rulai.start("once") end
+    end },
+    -- 第 3 行：2026 新增日常
+    { 3, 1, "b_xue",    "逃犯 #xue",    "#334155", "#475569", function()
+      if XYJ.xue then XYJ.xue.start("once") end
+    end },
+    { 3, 2, "b_zk",     "捉鬼 #zk",     "#334155", "#475569", function()
+      if XYJ.zhongkui then XYJ.zhongkui.start("once") end
+    end },
+    { 3, 3, "b_ld",     "炼丹 #ld",     "#334155", "#475569", function()
+      if XYJ.liandan then XYJ.liandan.start("once") end
+    end },
+    -- 第 4 行：刷金、百花与帮助
+    { 4, 1, "b_farm",   "刷金 #farm",   "#334155", "#475569", function()
+      if XYJ.farm then XYJ.farm.start_gold(nil, false) end
+    end },
+    { 4, 2, "b_bh",     "百花 #baihua", "#334155", "#475569", function()
+      if XYJ.baihua then XYJ.baihua.start("once") end
+    end },
+    { 4, 3, "b_help",   "帮助 #help",   "#0369a1", "#0284c7", function()
+      if XYJ.help then XYJ.help.show() end
+    end },
+  }
+
+  for _, cfg in ipairs(buttons) do
+    local r, c, id, lbl, c_bg, c_hv, fn = cfg[1], cfg[2], cfg[3], cfg[4], cfg[5], cfg[6], cfg[7]
+    track(make_btn(root, pfx .. id, col_x[c], row_y[r], btn_w, lbl, c_bg, c_hv, fn))
+  end
+
+  _G._XYJ_PANEL_WIDGETS = all_w
   Panel.widgets = {
-    header     = header,
-    g_kee      = g_kee,
-    g_sen      = g_sen,
-    g_force    = g_force,
-    g_mana     = g_mana,
-    food_box   = food_box,
-    baihua_box = baihua_box,
-    hunt_box   = hunt_box,
+    header    = header,
+    g_kee     = g_kee,
+    g_sen     = g_sen,
+    g_force   = g_force,
+    g_mana    = g_mana,
+    food_box  = food_box,
+    task_box  = task_box,
+    stats_box = stats_box,
   }
   Panel.visible = true
   Panel.refresh()
 end
 
-local function build_baihua_html()
-  local act = XYJ.runner and XYJ.runner.active or nil
-  local is_bh = act and (act.name == "baihua" or act.name == "baihua_go")
-  local b = XYJ.baihua or { state = "IDLE", stats = {} }
-  local stats = b.stats or {}
-  local badge = is_bh and "#10b981" or "#64748b"
-  local state_txt = is_bh and tostring(b.state or "运行中") or "待机"
-
-  local last_r = Panel.baihua_rewards.last or "-"
-  if #last_r > 54 then last_r = last_r:sub(1, 51) .. "..." end
-
-  return string.format(
-    "<div style='line-height:148%%;'>" ..
-    "<span style='color:%s; font-size:15px; font-weight:700;'>■ 吃花统计</span>" ..
-    "&nbsp;&nbsp;<span style='color:#94a3b8; font-size:13px;'>[%s]</span><br>" ..
-    "<span style='font-size:14px;'>" ..
-    "<span style='color:#94a3b8;'>次数：</span><b style='color:#4ade80;'>%d</b> 朵" ..
-    "&nbsp;&nbsp;|&nbsp;&nbsp;<span style='color:#94a3b8;'>气走：</span>%d 次<br>" ..
-    "<span style='color:#94a3b8;'>奖励：</span><span style='color:#fde047;'>%s</span>" ..
-    "</span></div>",
-    badge, state_txt,
-    stats.eaten or 0, stats.angry or 0,
-    last_r
-  )
-end
-
-local function build_hunt_html()
+local function build_task_html()
   local act = XYJ.runner and XYJ.runner.active or nil
   local mod_name = act and act.name or nil
   local dur_str  = act and fmt_dur(os.time() - act.started_at) or "-"
 
-  local badge = "#64748b"
-  local title = "杀怪信息 · 空闲"
-  local region, cn_name, en_id = "-", "-", "-"
-  local killed = 0
-
-  if XYJ.mieyao and XYJ.mieyao.stats then killed = killed + (XYJ.mieyao.stats.killed or 0) end
-  if XYJ.menpai and XYJ.menpai.stats then killed = killed + (XYJ.menpai.stats.killed or 0) end
-  if XYJ.rulai    and XYJ.rulai.stats    then killed = killed + (XYJ.rulai.stats.done or 0) end
-  if XYJ.xue      and XYJ.xue.stats      then killed = killed + (XYJ.xue.stats.done or 0) end
-  if XYJ.zhongkui and XYJ.zhongkui.stats then killed = killed + (XYJ.zhongkui.stats.done or 0) end
-  if XYJ.liandan  and XYJ.liandan.stats  then killed = killed + (XYJ.liandan.stats.done or 0) end
-  if XYJ.farm     and XYJ.farm.stats     then killed = killed + (XYJ.farm.stats.killed or 0) end
+  local badge, title = "#64748b", "当前空闲 · 待机中"
+  local line1_lbl, line1_val = "位置", (XYJ.walker and XYJ.walker.last_room) or "-"
+  local line2_lbl, line2_val = "提示", "点击下方快捷按钮或输入 #help"
+  local line3_lbl, line3_val = "模式", "人工控制 / 随时可启动任务"
+  local foot_txt = "急停：#stop  |  面板：#panel on/off"
 
   if mod_name == "ytg" or mod_name == "lijing" then
     badge = "#38bdf8"
-    local m = XYJ.mieyao
-    title = ((mod_name == "ytg") and "袁天罡灭妖" or "李靖灭妖") .. " · " .. tostring(m.state)
-    if m.target then
-      region  = m.target.region or "-"
-      cn_name = m.target.name or "-"
-      en_id   = m.target.id or "-"
-    end
+    local m = XYJ.mieyao or {}
+    title = ((mod_name == "ytg") and "袁天罡灭妖" or "李靖灭妖") .. " · " .. tostring(m.state or "-")
+    line1_lbl, line1_val = "区域", (m.target and m.target.region) or "-"
+    line2_lbl, line2_val = "目标", (m.target and m.target.name) or "-"
+    line3_lbl, line3_val = "标识", (m.target and m.target.id) or "-"
+    foot_txt = string.format("本次已杀：%d  |  耗时：%s", (m.stats and m.stats.killed) or 0, dur_str)
   elseif mod_name == "mp" then
-    badge = "#a855f7"
-    local mp = XYJ.menpai
-    title = "门派灭妖 · " .. tostring(mp.state)
-    if mp.target then
-      region  = mp.target.region or "-"
-      cn_name = mp.target.name or "-"
-      en_id   = mp.target.id or "-"
-    end
+    badge = "#c084fc"
+    local mp = XYJ.menpai or {}
+    title = "门派灭妖 · " .. tostring(mp.state or "-")
+    line1_lbl, line1_val = "区域", (mp.target and mp.target.region) or "-"
+    line2_lbl, line2_val = "目标", (mp.target and mp.target.name) or "-"
+    line3_lbl, line3_val = "标识", (mp.target and mp.target.id) or "-"
+    foot_txt = string.format("本次完成：%d  |  耗时：%s", (mp.stats and mp.stats.killed) or 0, dur_str)
   elseif mod_name == "rulai" then
-    badge = "#eab308"
-    local r = XYJ.rulai
-    title = "灵山如来 · " .. tostring(r.state)
-    if r.target then
-      region  = r.target.region or "-"
-      cn_name = string.format("[%s] %s", r.target.kind or "杀", r.target.name or "-")
-      en_id   = r.target.id or "-"
-    end
+    badge = "#facc15"
+    local r = XYJ.rulai or {}
+    title = "灵山如来 · " .. tostring(r.state or "-")
+    line1_lbl, line1_val = "区域", (r.target and r.target.region) or "-"
+    line2_lbl, line2_val = "目标", r.target and string.format("[%s] %s", r.target.kind or "杀", r.target.name or "-") or "-"
+    line3_lbl, line3_val = "标识", (r.target and r.target.id) or "-"
+    foot_txt = string.format("本次完成：%d  |  耗时：%s", (r.stats and r.stats.done) or 0, dur_str)
   elseif mod_name == "xue" then
-    badge = "#f43f5e"
-    local x = XYJ.xue
-    title = "薛仁贵逃犯 · " .. tostring(x.state)
-    if x.target then
-      region  = x.target.region or "-"
-      cn_name = x.target.name or "-"
-      en_id   = x.target.id or "-"
-    end
+    badge = "#fb7185"
+    local x = XYJ.xue or {}
+    title = "薛仁贵逃犯 · " .. tostring(x.state or "-")
+    line1_lbl, line1_val = "区域", (x.target and x.target.region) or "-"
+    line2_lbl, line2_val = "逃犯", (x.target and x.target.name) or "-"
+    line3_lbl, line3_val = "标识", (x.target and x.target.id) or "-"
+    foot_txt = string.format("交差次数：%d  |  耗时：%s", (x.stats and x.stats.done) or 0, dur_str)
   elseif mod_name == "zk" then
-    badge = "#8b5cf6"
-    local z = XYJ.zhongkui
-    title = "钟馗捉鬼 · " .. tostring(z.state)
-    if z.clue then
-      region  = z.clue.region or "-"
-      cn_name = z.clue.raw or "-"
-      en_id   = "burn seal"
-    end
+    badge = "#a78bfa"
+    local z = XYJ.zhongkui or {}
+    title = "钟馗捉鬼 · " .. tostring(z.state or "-")
+    line1_lbl, line1_val = "区域", (z.clue and z.clue.region) or "-"
+    line2_lbl, line2_val = "线索", (z.clue and z.clue.raw) or "-"
+    line3_lbl, line3_val = "方式", "巡逻比对房描 -> burn seal"
+    foot_txt = string.format("抓鬼完成：%d  |  耗时：%s", (z.stats and z.stats.done) or 0, dur_str)
   elseif mod_name == "ld" then
-    badge = "#10b981"
-    local ld = XYJ.liandan
-    title   = "神农炼丹 · " .. tostring(ld.state)
-    region  = "神农岛"
-    cn_name = string.format("成丹 %d 炉 / 采药 %d 株", ld.stats.done or 0, ld.stats.herbs or 0)
-    en_id   = "liandan"
+    badge = "#34d399"
+    local ld = XYJ.liandan or {}
+    title = "神农岛炼丹 · " .. tostring(ld.state or "-")
+    line1_lbl, line1_val = "地点", "神农岛（药圃 / 炼丹房）"
+    line2_lbl, line2_val = "进度", string.format("采药 %d 株 / 成丹 %d 炉", (ld.stats and ld.stats.herbs) or 0, (ld.stats and ld.stats.done) or 0)
+    line3_lbl, line3_val = "清怪", string.format("已清百草仙 %d 次", (ld.stats and ld.stats.guards) or 0)
+    foot_txt = string.format("累计成丹：%d  |  耗时：%s", (ld.stats and ld.stats.done) or 0, dur_str)
   elseif mod_name == "farm" then
-    badge = "#f59e0b"
-    local fm = XYJ.farm
-    title   = ((fm.mode == "gear") and "定点刷装" or "片区刷金") .. " · " .. tostring(fm.state)
-    region  = fm.cur_zone_key or "长安结算"
-    cn_name = (fm.cur_target and fm.cur_target.name) or string.format("累计 %d 轮", fm.stats.rounds or 0)
-    en_id   = (fm.cur_target and fm.cur_target.id) or "farm"
+    badge = "#fbbf24"
+    local fm = XYJ.farm or {}
+    title = ((fm.mode == "gear") and "定点刷穿戴装" or "片区刷金卖装") .. " · " .. tostring(fm.state or "-")
+    line1_lbl, line1_val = "片区", fm.cur_zone_key or "长安当铺 / 钱庄结算"
+    line2_lbl, line2_val = "目标", (fm.cur_target and fm.cur_target.name) or "路线推进中"
+    line3_lbl, line3_val = "标识", (fm.cur_target and fm.cur_target.id) or "-"
+    foot_txt = string.format("击杀：%d · 轮次：%d  |  耗时：%s",
+      (fm.stats and fm.stats.killed) or 0, (fm.stats and fm.stats.rounds) or 0, dur_str)
   elseif mod_name == "kf" then
-    badge = "#ec4899"
-    local kf = XYJ.kaifeng
-    title = "开封府 · " .. tostring(kf.state)
-    if kf.plan and kf.plan.desc then
-      cn_name = kf.plan.desc
-    end
+    badge = "#f472b6"
+    local kf = XYJ.kaifeng or {}
+    title = "开封府任务 · " .. tostring(kf.state or "-")
+    line1_lbl, line1_val = "地点", "开封府 / 禹王林 / 皇宫"
+    line2_lbl, line2_val = "目标", (kf.plan and kf.plan.desc) or "准备中"
+    line3_lbl, line3_val = "阶段", tostring(kf.state or "-")
+    foot_txt = string.format("耗时：%s", dur_str)
+  elseif mod_name == "baihua" or mod_name == "baihua_go" then
+    badge = "#4ade80"
+    local b = XYJ.baihua or { state = "RUN", stats = {} }
+    local st = b.stats or {}
+    title = ((mod_name == "baihua_go") and "前往百花谷" or "百花谷吃花") .. " · " .. tostring(b.state or "-")
+    line1_lbl, line1_val = "地点", "蓬莱仙岛 · 百花谷"
+    line2_lbl, line2_val = "战绩", string.format("吃花 %d 朵 / 气走 %d 次", st.eaten or 0, st.angry or 0)
+    line3_lbl, line3_val = "奖励", Panel.baihua_rewards.last or "-"
+    foot_txt = string.format("累计奖励记录：%d  |  耗时：%s", Panel.baihua_rewards.count or 0, dur_str)
   elseif mod_name == "train" then
     badge = "#22c55e"
-    local tr = XYJ.train
-    title = "修炼模式 · " .. tostring(tr.mode or "-") .. " (" .. tostring(tr.state) .. ")"
-    if tr.mode == "learn" and tr.learn_queue[tr.learn_idx] then
+    local tr = XYJ.train or {}
+    title = "自动修炼 · " .. tostring(tr.mode or "-") .. " (" .. tostring(tr.state or "-") .. ")"
+    line1_lbl, line1_val = "模式", tostring(tr.mode or "-")
+    if tr.mode == "learn" and tr.learn_queue and tr.learn_queue[tr.learn_idx] then
       local cur = tr.learn_queue[tr.learn_idx]
-      cn_name = string.format("师父 %s · %s -> %d", tr.master_id or "?", cur.skill, cur.target)
-      en_id   = string.format("当前 %d 级", tr.skills_cache[cur.skill] or 0)
+      line2_lbl, line2_val = "技能", string.format("%s -> %d 级", cur.skill, cur.target)
+      line3_lbl, line3_val = "师父", string.format("%s (当前 %d 级)", tr.master_id or "?", (tr.skills_cache and tr.skills_cache[cur.skill]) or 0)
     elseif tr.mode == "read" then
-      cn_name = "读书：" .. tostring(tr.book_id)
-      en_id   = string.format("已读 %d 次", tr.stats.read_n or 0)
-    elseif tr.mode == "dz" or tr.mode == "ms" then
-      cn_name = (tr.mode == "dz") and "打坐涨内力" or "冥思涨法力"
-      en_id   = string.format("目标：%s", tr.target_val and tostring(tr.target_val) or "直至瓶颈")
+      line2_lbl, line2_val = "书目", tostring(tr.book_id or "-")
+      line3_lbl, line3_val = "次数", string.format("已读 %d 次", (tr.stats and tr.stats.read_n) or 0)
+    else
+      line2_lbl, line2_val = "项目", (tr.mode == "dz") and "打坐涨内力" or "冥思涨法力"
+      line3_lbl, line3_val = "目标", tr.target_val and tostring(tr.target_val) or "直至瓶颈"
     end
-
+    foot_txt = string.format("耗时：%s", dur_str)
   elseif mod_name == "fight" then
-    badge = "#f97316"
-    local c = XYJ.combat
-    title   = "战斗辅助 · 进行中"
-    region  = "当前房间"
-    en_id   = tostring(c.target or "-")
+    badge = "#fb923c"
+    local c = XYJ.combat or {}
+    title = "半自动战斗 · 交战中"
+    line1_lbl, line1_val = "地点", (XYJ.walker and XYJ.walker.last_room) or "当前房间"
+    line2_lbl, line2_val = "目标", tostring(c.target or "-")
+    line3_lbl, line3_val = "策略", "自动出招 / 追击 / 战中回血"
+    foot_txt = string.format("耗时：%s", dur_str)
   elseif XYJ.recovery and XYJ.recovery.active then
-    badge = "#14b8a6"
+    badge = "#2dd4bf"
     title = "自动恢复 · 进行中"
+    line1_lbl, line1_val = "地点", (XYJ.walker and XYJ.walker.last_room) or "当前房间"
+    line2_lbl, line2_val = "内容", "自动疗伤 / 回血 / 打坐 / 冥思"
+    line3_lbl, line3_val = "停止", "输入 #rec stop 或 #stop"
+    foot_txt = "满状态后自动结束"
   end
 
+  local v1 = html_escape(trunc_utf8(tostring(line1_val), 22))
+  local v2 = html_escape(trunc_utf8(tostring(line2_val), 22))
+  local v3 = html_escape(trunc_utf8(tostring(line3_val), 24))
+  local ft = html_escape(trunc_utf8(tostring(foot_txt), 34))
+
   return string.format(
-    "<div style='line-height:148%%;'>" ..
-    "<span style='color:%s; font-size:15px; font-weight:700;'>■ %s</span><br>" ..
-    "<span style='font-size:14px;'>" ..
-    "<span style='color:#94a3b8;'>地点：</span><span style='color:#93c5fd;'>%s</span><br>" ..
-    "<span style='color:#94a3b8;'>怪名：</span><span style='color:#fca5a5; font-weight:600;'>%s</span><br>" ..
-    "<span style='color:#94a3b8;'>英文：</span><span style='color:#e2e8f0;'>%s</span><br>" ..
-    "<span style='color:#94a3b8; font-size:13px;'>累计击杀：<b style='color:#f8fafc;'>%d</b> &nbsp;|&nbsp; 时长：%s</span>" ..
+    "<div style='line-height:146%%;'>" ..
+    "<span style='color:%s; font-size:15px; font-weight:700;'>● %s</span><br>" ..
+    "<span style='font-size:13px;'>" ..
+    "<span style='color:#94a3b8;'>%s：</span><span style='color:#7dd3fc;'>%s</span><br>" ..
+    "<span style='color:#94a3b8;'>%s：</span><span style='color:#fde047; font-weight:600;'>%s</span><br>" ..
+    "<span style='color:#94a3b8;'>%s：</span><span style='color:#e2e8f0;'>%s</span><br>" ..
+    "<span style='color:#94a3b8; font-size:12px;'>%s</span>" ..
     "</span></div>",
-    badge, title, region, cn_name, en_id, killed, dur_str
+    badge, html_escape(trunc_utf8(title, 22)),
+    line1_lbl, v1,
+    line2_lbl, v2,
+    line3_lbl, v3,
+    ft
+  )
+end
+
+local function build_stats_html()
+  local c_my   = (XYJ.mieyao   and XYJ.mieyao.stats   and XYJ.mieyao.stats.killed) or 0
+  local c_mp   = (XYJ.menpai   and XYJ.menpai.stats   and XYJ.menpai.stats.killed) or 0
+  local c_rl   = (XYJ.rulai    and XYJ.rulai.stats    and XYJ.rulai.stats.done)    or 0
+  local c_xue  = (XYJ.xue      and XYJ.xue.stats      and XYJ.xue.stats.done)      or 0
+  local c_zk   = (XYJ.zhongkui and XYJ.zhongkui.stats and XYJ.zhongkui.stats.done) or 0
+  local c_ld   = (XYJ.liandan  and XYJ.liandan.stats  and XYJ.liandan.stats.done)  or 0
+  local c_fm   = (XYJ.farm     and XYJ.farm.stats     and XYJ.farm.stats.killed)   or 0
+  local c_bh   = (XYJ.baihua   and XYJ.baihua.stats   and XYJ.baihua.stats.eaten)  or 0
+
+  return string.format(
+    "<div style='line-height:152%%; font-size:13px;'>" ..
+    "<span style='color:#94a3b8;'>累计战绩</span>&nbsp;&nbsp;" ..
+    "<span style='color:#cbd5e1;'>灭妖 <b style='color:#38bdf8;'>%d</b></span>&nbsp;&nbsp;" ..
+    "<span style='color:#cbd5e1;'>师门 <b style='color:#c084fc;'>%d</b></span>&nbsp;&nbsp;" ..
+    "<span style='color:#cbd5e1;'>如来 <b style='color:#facc15;'>%d</b></span>&nbsp;&nbsp;" ..
+    "<span style='color:#cbd5e1;'>逃犯 <b style='color:#fb7185;'>%d</b></span><br>" ..
+    "<span style='color:#94a3b8;'>日常收益</span>&nbsp;&nbsp;" ..
+    "<span style='color:#cbd5e1;'>捉鬼 <b style='color:#a78bfa;'>%d</b></span>&nbsp;&nbsp;" ..
+    "<span style='color:#cbd5e1;'>炼丹 <b style='color:#34d399;'>%d</b></span>&nbsp;&nbsp;" ..
+    "<span style='color:#cbd5e1;'>刷金 <b style='color:#fbbf24;'>%d</b></span>&nbsp;&nbsp;" ..
+    "<span style='color:#cbd5e1;'>吃花 <b style='color:#4ade80;'>%d</b></span>" ..
+    "</div>",
+    c_my, c_mp, c_rl, c_xue,
+    c_zk, c_ld, c_fm, c_bh
   )
 end
 
@@ -369,13 +454,21 @@ function Panel.refresh()
   else
     title_name = "未同步"
   end
-  local name_color = synced and "#38bdf8" or "#f59e0b"
+  local id_part    = (d.id and d.id ~= "" and d.id ~= title_name) and (" (" .. d.id .. ")") or ""
+  local name_color = synced and "#38bdf8" or "#fbbf24"
+  local sync_badge = synced and "<span style='color:#34d399; font-size:12px;'>[已同步]</span>"
+                             or "<span style='color:#fbbf24; font-size:12px;'>[请点同步]</span>"
   local family     = (d.family and d.family ~= "") and d.family or "-"
 
   w.header:echo(string.format(
-    "<span style='color:%s; font-size:18px; font-weight:700;'>%s</span>" ..
-    "&nbsp;&nbsp;<span style='color:#cbd5e1; font-size:14px;'>[%s]</span>",
-    name_color, title_name, family
+    "<div style='line-height:135%%;'>" ..
+    "<span style='color:%s; font-size:16px; font-weight:700;'>%s</span>" ..
+    "<span style='color:#94a3b8; font-size:12px;'>%s</span>&nbsp;&nbsp;%s<br>" ..
+    "<span style='color:#cbd5e1; font-size:12px;'>门派：<b style='color:#e2e8f0;'>%s</b>" ..
+    "&nbsp;&nbsp;|&nbsp;&nbsp;武学：<b style='color:#fde047;'>%s</b></span>" ..
+    "</div>",
+    name_color, html_escape(title_name), html_escape(id_part), sync_badge,
+    html_escape(family), fmt_num(d.exp or 0)
   ))
 
   local max_kee   = math.max(1, d.max_kee   or 1)
@@ -392,35 +485,48 @@ function Panel.refresh()
   w.g_mana:setValue(math.min(d.mana or 0, max_mana), max_mana,
     gauge_html(string.format("法力  %d / %d (+%d)", d.mana or 0, d.max_mana or 0, d.mana_factor or 0)))
 
+  local food_c  = ((d.food or 0) < 60 and synced) and "#fbbf24" or "#f8fafc"
+  local water_c = ((d.water or 0) < 60 and synced) and "#fbbf24" or "#f8fafc"
   w.food_box:echo(string.format(
-    "<span style='font-size:15px;'>" ..
-    "<span style='color:#94a3b8;'>食物：</span><span style='color:#f8fafc; font-weight:600;'>%d/%d</span>" ..
+    "<span style='font-size:13px;'>" ..
+    "<span style='color:#94a3b8;'>食物：</span><span style='color:%s; font-weight:700;'>%d/%d</span>" ..
     "&nbsp;&nbsp;&nbsp;&nbsp;" ..
-    "<span style='color:#94a3b8;'>饮水：</span><span style='color:#f8fafc; font-weight:600;'>%d/%d</span>" ..
+    "<span style='color:#94a3b8;'>饮水：</span><span style='color:%s; font-weight:700;'>%d/%d</span>" ..
+    "&nbsp;&nbsp;&nbsp;&nbsp;" ..
+    "<span style='color:#94a3b8;'>潜能：</span><span style='color:#4ade80; font-weight:700;'>%s</span>" ..
     "</span>",
-    d.food or 0, d.max_food or 0, d.water or 0, d.max_water or 0
+    food_c, d.food or 0, d.max_food or 0,
+    water_c, d.water or 0, d.max_water or 0,
+    fmt_num(d.potential or 0)
   ))
 
-  w.baihua_box:echo(build_baihua_html())
-  w.hunt_box:echo(build_hunt_html())
+  w.task_box:echo(build_task_html())
+  w.stats_box:echo(build_stats_html())
 end
 
-function Panel.toggle()
-  if not Panel.root then
-    Panel.build()
-    return
-  end
-  Panel.visible = not Panel.visible
-  if Panel.visible then
+function Panel.set_visible(flag)
+  local show = (flag == true)
+  if show then
+    if not Panel.root then
+      Panel.build()
+      XYJ.log("INFO", "[UI] 信息面板已显示")
+      return
+    end
+    Panel.visible = true
     setBorderRight(Panel.width)
     Panel.root:show()
     Panel.refresh()
     XYJ.log("INFO", "[UI] 信息面板已显示")
   else
-    Panel.root:hide()
+    Panel.visible = false
+    if Panel.root then pcall(function() Panel.root:hide() end) end
     setBorderRight(0)
     XYJ.log("INFO", "[UI] 信息面板已隐藏")
   end
+end
+
+function Panel.toggle()
+  Panel.set_visible(not Panel.visible)
 end
 
 -- 捕获吃花期间获得的道行/潜能/上限等奖励文案
@@ -439,7 +545,9 @@ XYJ.events.on("bot:stop",   function() Panel.refresh() end)
 local function tick_refresh()
   Panel.refresh()
   Panel.timer = XYJ.reg_timer(tempTimer(1.5, tick_refresh))
+  _G._XYJ_PANEL_TIMER = Panel.timer
 end
 Panel.timer = XYJ.reg_timer(tempTimer(1.5, tick_refresh))
+_G._XYJ_PANEL_TIMER = Panel.timer
 
 return Panel
