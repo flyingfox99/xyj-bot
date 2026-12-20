@@ -131,6 +131,7 @@ XYJ.rulai      = XYJ.load("tasks/rulai.lua")
 XYJ.kf_db      = XYJ.load("nav/kf_db.lua")
 XYJ.kaifeng    = XYJ.load("tasks/kaifeng.lua")
 XYJ.xue        = XYJ.load("tasks/xue.lua")
+XYJ.zhongkui   = XYJ.load("tasks/zhongkui.lua")
 XYJ.ui         = XYJ.load("ui/panel.lua")
 
 -- 全局急停：清空发包队列、停恢复、广播停机事件
@@ -279,6 +280,20 @@ XYJ.reg_alias(tempAlias("^#xue(?:\\s+(\\S+))?$", function()
   end
 end))
 
+-- 钟馗捉鬼：#zk / #zhongkui [loop|cancel|stop]
+XYJ.reg_alias(tempAlias("^#(?:zk|zhongkui)(?:\\s+(\\S+))?$", function()
+  local arg = matches[2] and matches[2]:lower() or ""
+  if arg == "stop" then
+    XYJ.zhongkui.stop()
+  elseif arg == "cancel" then
+    XYJ.zhongkui.cancel()
+  elseif arg == "loop" then
+    XYJ.zhongkui.start("loop")
+  else
+    XYJ.zhongkui.start("once")
+  end
+end))
+
 -- 打坐：#dz [目标内力上限|stop]
 XYJ.reg_alias(tempAlias("^#dz(?:\\s+(\\S+))?$", function()
   local arg = matches[2] and matches[2]:lower() or ""
@@ -356,6 +371,7 @@ XYJ.help.register("task",   "#mp [loop|简码]", "经典 9 门派任务（自动
 XYJ.help.register("task",   "#rulai [loop]",  "如来任务（单次/循环）", true)
 XYJ.help.register("task",   "#kf [loop|reward|cancel|stop]", "开封府买物 Quest / 三心宫洗牌 / 皇宫请赏", true)
 XYJ.help.register("task",   "#xue [loop|cancel|stop]", "长安薛仁贵捉拿逃犯（需持刀/剑割头交差）", true)
+XYJ.help.register("task",   "#zk [loop|cancel|stop]", "长安钟馗捉鬼（领符巡逻按描述匹配 burn seal 交差）", true)
 XYJ.help.register("task",   "#train sleep/chunk ...", "设置门派睡房往返路径 / 单次打坐冥思步长", true)
 
 

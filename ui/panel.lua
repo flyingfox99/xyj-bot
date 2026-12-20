@@ -243,8 +243,9 @@ local function build_hunt_html()
 
   if XYJ.mieyao and XYJ.mieyao.stats then killed = killed + (XYJ.mieyao.stats.killed or 0) end
   if XYJ.menpai and XYJ.menpai.stats then killed = killed + (XYJ.menpai.stats.killed or 0) end
-  if XYJ.rulai  and XYJ.rulai.stats  then killed = killed + (XYJ.rulai.stats.done or 0) end
-  if XYJ.xue    and XYJ.xue.stats    then killed = killed + (XYJ.xue.stats.done or 0) end
+  if XYJ.rulai    and XYJ.rulai.stats    then killed = killed + (XYJ.rulai.stats.done or 0) end
+  if XYJ.xue      and XYJ.xue.stats      then killed = killed + (XYJ.xue.stats.done or 0) end
+  if XYJ.zhongkui and XYJ.zhongkui.stats then killed = killed + (XYJ.zhongkui.stats.done or 0) end
 
   if mod_name == "ytg" or mod_name == "lijing" then
     badge = "#38bdf8"
@@ -281,6 +282,15 @@ local function build_hunt_html()
       region  = x.target.region or "-"
       cn_name = x.target.name or "-"
       en_id   = x.target.id or "-"
+    end
+  elseif mod_name == "zk" then
+    badge = "#8b5cf6"
+    local z = XYJ.zhongkui
+    title = "钟馗捉鬼 · " .. tostring(z.state)
+    if z.clue then
+      region  = z.clue.region or "-"
+      cn_name = z.clue.raw or "-"
+      en_id   = "burn seal"
     end
   elseif mod_name == "kf" then
     badge = "#ec4899"
