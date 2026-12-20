@@ -79,6 +79,8 @@
 | 任务 | `#ld / #liandan [loop\|stop]` | 神农岛炼丹（需武学 ≥ 30 万、已学潜能 ≥ 20 万与 50 两银；买药锄/采药/清百草仙/炼丹） |
 | 任务 | `#farm gold [片区] [loop [分]]` | 全服 6 大安全肥羊片区刷金（自动拾取、当铺卖可卖装、钱庄存清现金、超重即时回城） |
 | 任务 | `#farm gear <代号>` / `#farm list` | 定点刷 10 档经典穿戴装（如混铁棍、九环锡杖、七彩玲珑甲等）；`#farm stop` 停止 |
+| 任务 | `#poem / #duishi [go\|stop]` | 乐府诗社/蘅芜院自动对诗（内置 319 首 0 碰撞离线题库 + 精神低于 50% 自动回神） |
+| 任务 | `#bet <单注> <轮数> [止盈] [止损] [币种] [押项]` | 长安乐坊 4 房风控博彩（纯平注，默认 `silver`；`#bet go <1~4>` 直达，`#bet stop` 结算后安全停机） |
 
 ## 3. 执行位置与操作注意事项
 
@@ -109,7 +111,7 @@
 - `init.lua`：入口加载器、热重载资源托管、指令别名与全局急停
 - `HELP.md`：仓库离线使用手册（本文件）
 - `core/`：事件总线(`events`)、状态机(`fsm`)、单任务锁(`runner`)、发包队列(`sender`)、76 列帮助(`help`)、状态(`status`)、9 门派技能(`skills`)、战力评估(`threat`)、自动恢复(`recovery`)
-- `nav/`：腾云飞行(`fly`)、跨图归位(`fly_homing`)、步进与清障(`walker`)、38 区精准巡逻(`regions`)、机关与守卫档案(`obstacles`)、开封府物品库(`kf_db`)
+- `nav/`：腾云飞行(`fly`)、跨图归位(`fly_homing`)、步进与清障(`walker`)、38 区精准巡逻(`regions`)、机关与守卫档案(`obstacles`)、开封府物品库(`kf_db`)、319 首离线诗库(`poem_db`)
 - `combat/`：能力驱动与自定义连招战斗引擎(`engine`)
-- `tasks/`：百花谷(`baihua`)、袁天罡/李靖灭妖(`mieyao`)、经典 9 门派灭妖(`menpai`)、如来(`rulai`)、开封府(`kaifeng`)、薛仁贵逃犯(`xue`)、钟馗捉鬼(`zhongkui`)、神农炼丹(`liandan`)、刷金卖装与定点刷装(`farm`)、打坐修炼(`train`)
+- `tasks/`：百花谷(`baihua`)、袁天罡/李靖灭妖(`mieyao`)、经典 9 门派灭妖(`menpai`)、如来(`rulai`)、开封府(`kaifeng`)、薛仁贵逃犯(`xue`)、钟馗捉鬼(`zhongkui`)、神农炼丹(`liandan`)、刷金卖装与定点刷装(`farm`)、乐府对诗(`poetry`)、乐坊风控博彩(`duchang`)、打坐修炼(`train`)
 - `ui/`：Geyser 右侧停靠高对比度状态与任务监控面板(`panel`)

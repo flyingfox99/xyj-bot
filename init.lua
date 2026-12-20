@@ -135,6 +135,8 @@ XYJ.xue        = XYJ.load("tasks/xue.lua")
 XYJ.zhongkui   = XYJ.load("tasks/zhongkui.lua")
 XYJ.liandan    = XYJ.load("tasks/liandan.lua")
 XYJ.farm       = XYJ.load("tasks/farm.lua")
+XYJ.poetry     = XYJ.load("tasks/poetry.lua")
+XYJ.duchang    = XYJ.load("tasks/duchang.lua")
 XYJ.ui         = XYJ.load("ui/panel.lua")
 
 -- 全局急停：清空发包队列、停恢复、广播停机事件
@@ -350,6 +352,33 @@ XYJ.reg_alias(tempAlias("^#farm(?:\\s+(.+))?$", function()
   end
 end))
 
+-- 乐府诗社 / 蘅芜院全自动对诗：#poem / #duishi [go|stop]
+XYJ.reg_alias(tempAlias("^#(?:poem|duishi)(?:\\s+(\\S+))?$", function()
+  local arg = matches[2] and matches[2]:lower() or ""
+  if arg == "stop" then
+    XYJ.poetry.stop()
+  elseif arg == "go" then
+    XYJ.poetry.go()
+  else
+    XYJ.poetry.start()
+  end
+end))
+
+-- 长安乐坊风控博彩：#bet <单注> <轮数> [止盈] [止损] [币种] [押项] | #bet go <1~4> | #bet stop
+XYJ.reg_alias(tempAlias("^#bet(?:\\s+(.+))?$", function()
+  local raw = matches[2] and matches[2]:gsub("^%s+", ""):gsub("%s+$", "") or ""
+  local low = raw:lower()
+  if low == "stop" then
+    XYJ.duchang.stop()
+  elseif low:match("^go%s+(%d+)$") then
+    XYJ.duchang.go(low:match("^go%s+(%d+)$"))
+  elseif low == "go" then
+    XYJ.duchang.go(nil)
+  else
+    XYJ.duchang.start(raw)
+  end
+end))
+
 -- 打坐：#dz [目标内力上限|stop]
 XYJ.reg_alias(tempAlias("^#dz(?:\\s+(\\S+))?$", function()
   local arg = matches[2] and matches[2]:lower() or ""
@@ -431,6 +460,8 @@ XYJ.help.register("task",   "#xue [loop|cancel|stop]",    "长安薛仁贵抓逃
 XYJ.help.register("task",   "#zk / #zhongkui [loop|cancel|stop]","长安钟馗捉鬼（领符巡逻匹配 burn seal 交差）", true)
 XYJ.help.register("task",   "#ld / #liandan [loop|stop]", "神农岛炼丹（需武学≥30万/已学潜能≥20万/50两银）", true)
 XYJ.help.register("task",   "#farm <gold|gear|list|stop>","片区刷金自动卖装存钱 / 定点刷装（#farm list）", true)
+XYJ.help.register("task",   "#poem / #duishi [go|stop]",  "乐府诗社/蘅芜院自动对诗（319首0碰撞题库+回神）", true)
+XYJ.help.register("task",   "#bet <注> <轮> [盈] [损]",   "长安乐坊4房风控博彩（#bet go <1~4> / #bet stop）", true)
 
 
 XYJ.log("OK", "XYJ Bot v1.0.0 加载完成 | 输入 #help 查看全部指令")

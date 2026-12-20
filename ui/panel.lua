@@ -339,6 +339,28 @@ local function build_task_html()
     line3_lbl, line3_val = "标识", (fm.cur_target and fm.cur_target.id) or "-"
     foot_txt = string.format("击杀：%d · 轮次：%d  |  耗时：%s",
       (fm.stats and fm.stats.killed) or 0, (fm.stats and fm.stats.rounds) or 0, dur_str)
+  elseif mod_name == "poetry" then
+    badge = "#38bdf8"
+    local po = XYJ.poetry or {}
+    local pst = po.stats or {}
+    local pname = (po.mode == "yard2") and "大观园·蘅芜院" or "长安·乐府诗社"
+    title = "自动对诗 · " .. tostring(po.state or "-")
+    line1_lbl, line1_val = "诗房", pname
+    line2_lbl, line2_val = "战绩", string.format("答对 %d 题 (作者 +%d) / 失误 %d", pst.answered or 0, pst.author_ok or 0, pst.wrong or 0)
+    line3_lbl, line3_val = "收获", string.format("道行 %d · 潜能 %d · 识字 %d", pst.dx or 0, pst.pot or 0, pst.lit or 0)
+    foot_txt = string.format("输入 #poem stop 停止  |  耗时：%s", dur_str)
+  elseif mod_name == "duchang" then
+    badge = "#fbbf24"
+    local dc = XYJ.duchang or {}
+    local dst = dc.stats or {}
+    local dcfg = dc.cfg or {}
+    local rmap = { duchang1 = "押签房", duchang2 = "骨骰房", duchang3 = "斗鸡房", duchang4 = "赛龟房" }
+    local rname = rmap[dc.room_key] or "识别中"
+    title = "乐坊博彩 · " .. rname
+    line1_lbl, line1_val = "进度", string.format("第 %d / %d 局 (%s)", dst.rounds or 0, dcfg.rounds or 0, dc.pending_stop and "待停" or tostring(dc.state or "-"))
+    line2_lbl, line2_val = "盈亏", dc.format_net and dc.format_net() or "0"
+    line3_lbl, line3_val = "战绩", string.format("胜 %d · 负 %d · 通杀 %d", dst.wins or 0, dst.losses or 0, dst.sweeps or 0)
+    foot_txt = string.format("输入 #bet stop 结算后停机  |  耗时：%s", dur_str)
   elseif mod_name == "kf" then
     badge = "#f472b6"
     local kf = XYJ.kaifeng or {}
