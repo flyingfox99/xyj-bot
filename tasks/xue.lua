@@ -2,7 +2,7 @@
 -- 长安薛仁贵捉拿逃犯全自动任务模块（#xue [loop|cancel|stop]）
 -- 对标 xyj2026-ultimate: d/huanggong/npc/xuerengui.c + d/obj/bad.c + cmds/std/cut.c + adm/daemons/chard.c
 local Xue = {
-  state              = "IDLE", -- IDLE / TO_NPC / ASKING / TO_REGION / SEARCH / FIGHT / CUTTING / DELIVERING / RECOVER / WAIT_CD
+  state              = "IDLE", -- IDLE / TO_NPC / ASKING / TO_REGION / SEARCH / WAIT_MANUAL / FIGHT / CUTTING / DELIVERING / RECOVER / WAIT_CD
   loop_mode          = false,
   at_npc             = false,
   target             = nil,    -- { name = "...", id = "...", region = "..." }
@@ -99,7 +99,21 @@ local function shutdown(reason)
     Xue.stats.done, Xue.stats.failed, tostring(reason or "done")))
 end
 
-local goto_xue, ask_quest, goto_region, start_search, engage_target, do_cut_head, deliver_head, enter_recover
+local goto_xue, ask_quest, goto_region, start_search, enter_wait_manual, engage_target, do_cut_head, deliver_head, enter_recover
+
+enter_wait_manual = function(reason)
+  if not is_active() or not Xue.target then return end
+  clear_timers()
+  if XYJ.walker then XYJ.walker.stop() end
+  Xue.state = "WAIT_MANUAL"
+  local t = Xue.target
+  XYJ.log("WARN", string.format(
+    "[Xue] 自动寻怪未找到目标 (%s)，已转入【等待人工寻怪】挂起态（逃犯：%s(%s) | 地点：%s）",
+    tostring(reason or "未找到"), t.name or "-", t.id or "-", t.region or "-"
+  ))
+  XYJ.log("INFO", "[Xue] 手动进房遇见目标将自动开杀，或手动击杀后将自动砍头回城交差并续跑（输入 #stop 可彻底取消）")
+  if XYJ.ui and XYJ.ui.refresh then XYJ.ui.refresh() end
+end
 
 goto_xue = function(after_fn)
   if not is_active() then return end
@@ -154,8 +168,7 @@ goto_region = function()
 
   local reg_key, reg = resolve_region(t.region)
   if not reg or not reg.hub then
-    Xue.state = "SEARCH"
-    XYJ.log("WARN", string.format("[Xue] 目标区域【%s】无直飞枢纽！请手动前往（遇 %s 自动开打）", t.region, t.id))
+    enter_wait_manual("目标区域无直飞枢纽")
     return
   end
 
@@ -167,14 +180,14 @@ goto_region = function()
     if not is_active() then return end
     if not ok then
       XYJ.log("WARN", "[Xue] 飞往目标区域失败：" .. tostring(reason))
-      XYJ.runner.release("飞往区域失败")
+      enter_wait_manual("飞往区域失败: " .. tostring(reason))
       return
     end
     if reg.entry and #reg.entry > 0 then
       XYJ.walker.walk(reg.entry, function(ok2, r2)
         if not is_active() then return end
         if not ok2 then
-          XYJ.log("WARN", "[Xue] 进区路径受阻：" .. tostring(r2) .. "，保持遇怪侦测")
+          enter_wait_manual("进区路径受阻: " .. tostring(r2))
           return
         end
         if Xue.state == "TO_REGION" then start_search() end
@@ -198,11 +211,9 @@ start_search = function()
   if XYJ.regions and XYJ.regions.start_patrol(pkey, function(ok, reason)
     if not is_active() or Xue.state ~= "SEARCH" then return end
     if ok then
-      XYJ.log("WARN", string.format("[Xue] 已巡逻完【%s】未见 %s，请手动寻找或 8 分钟后重接",
-        Xue.target.region, Xue.target.id))
-      XYJ.runner.release("巡逻未找到逃犯")
+      enter_wait_manual("已巡逻完区域未发现逃犯")
     else
-      XYJ.log("WARN", "[Xue] 巡逻中断 (" .. tostring(reason) .. ")，保持遇怪侦测")
+      enter_wait_manual("巡逻中断: " .. tostring(reason))
     end
   end) then
     return
@@ -213,16 +224,14 @@ start_search = function()
   local function step()
     if Xue.state ~= "SEARCH" then return end
     if Xue.search_steps >= Xue.cfg.max_search_steps then
-      XYJ.log("WARN", string.format("[Xue] 已搜寻 %d 步未找到 %s，暂停交还人工", Xue.search_steps, Xue.target.id))
-      XYJ.runner.release("搜寻超时")
+      enter_wait_manual(string.format("已搜寻 %d 步未找到逃犯", Xue.search_steps))
       return
     end
     local exits = XYJ.walker and XYJ.walker.last_exits or {}
     if #exits == 0 then
       empty_exits = empty_exits + 1
       if empty_exits >= 2 then
-        XYJ.log("WARN", "[Xue] 当前房间无出口，已熔断停步")
-        XYJ.runner.release("无出口熔断")
+        enter_wait_manual("当前房间无出口")
         return
       end
       XYJ.sender.send("look")
@@ -431,18 +440,41 @@ XYJ.reg_trigger(tempRegexTrigger("眼下暂无逃犯踪迹，请稍后再来询�
   end
 end))
 
--- 6. 房间物件栏实时侦测逃犯（核验英文 ID 且优先匹配己方角色名，避免误杀他人逃犯）
+-- 6. 房间物件栏实时侦测逃犯（含 WAIT_MANUAL 人工寻怪保活自动接管，核验 ID/姓名并防误杀他人逃犯）
 XYJ.reg_trigger(tempRegexTrigger("^  (.+)\\(([A-Za-z0-9_ -]+)\\)", function()
   if not is_active() or not Xue.target then return end
-  if Xue.state ~= "SEARCH" and Xue.state ~= "TO_REGION" then return end
+  if Xue.state ~= "SEARCH" and Xue.state ~= "TO_REGION" and Xue.state ~= "WAIT_MANUAL" then return end
   local seen_name = matches[2]
   local seen_id   = matches[3]:lower():gsub("^%s+", ""):gsub("%s+$", "")
-  if seen_id ~= Xue.target.id then return end
+  local id_match   = (seen_id == Xue.target.id)
+  local name_match = (Xue.target.name and Xue.target.name ~= "" and seen_name:find(Xue.target.name, 1, true) ~= nil)
+  if not id_match and not name_match then return end
   local my_name = XYJ.status and XYJ.status.data and XYJ.status.data.name or nil
   if my_name and my_name ~= "" and not seen_name:find(my_name, 1, true) then
     return
   end
+  if Xue.state == "WAIT_MANUAL" then
+    XYJ.log("OK", string.format("[Xue] 人工寻怪命中目标【%s(%s)】，自动接管开杀！", Xue.target.name, Xue.target.id))
+  end
   engage_target()
+end))
+
+-- 6b. WAIT_MANUAL 状态下捕获玩家手动击杀逃犯 -> 自动衔接割头、交差并续跑
+XYJ.reg_trigger(tempRegexTrigger("^(.+?)(?:「啪」的一声倒在地上，挣扎了几下就死了|倒在地上，挣扎了几下就死了|扑地倒了下去，死了|惨叫一声，死了|死了。)", function()
+  if not is_active() or Xue.state ~= "WAIT_MANUAL" or not Xue.target then return end
+  local dead_name = matches[2] or ""
+  if not Xue.target.name or Xue.target.name == "" or not dead_name:find(Xue.target.name, 1, true) then
+    return
+  end
+  local my_name = XYJ.status and XYJ.status.data and XYJ.status.data.name or nil
+  if my_name and my_name ~= "" and dead_name:find("的", 1, true) and not dead_name:find(my_name, 1, true) then
+    return
+  end
+  XYJ.log("OK", string.format("[Xue] 检测到手动击杀目标逃犯【%s】！自动接管割头、回长安交差并续跑", dead_name))
+  Xue.state = "FIGHT"
+  set_timer("manual_pre_cut", 0.6, function()
+    if is_active() and Xue.state == "FIGHT" then do_cut_head() end
+  end)
 end))
 
 -- 7. 割头成功 / 背包满落地补拾 / 未装备刀剑报错

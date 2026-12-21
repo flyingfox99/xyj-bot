@@ -307,13 +307,22 @@ local function build_task_html()
     line3_lbl, line3_val = "标识", (r.target and r.target.id) or "-"
     foot_txt = string.format("本次完成：%d  |  耗时：%s", (r.stats and r.stats.done) or 0, dur_str)
   elseif mod_name == "xue" then
-    badge = "#fb7185"
     local x = XYJ.xue or {}
-    title = "薛仁贵逃犯 · " .. tostring(x.state or "-")
-    line1_lbl, line1_val = "区域", (x.target and x.target.region) or "-"
-    line2_lbl, line2_val = "逃犯", (x.target and x.target.name) or "-"
-    line3_lbl, line3_val = "标识", (x.target and x.target.id) or "-"
-    foot_txt = string.format("交差次数：%d  |  耗时：%s", (x.stats and x.stats.done) or 0, dur_str)
+    if x.state == "WAIT_MANUAL" then
+      badge = "#fbbf24"
+      title = "薛仁贵逃犯 · 等待人工寻怪"
+      line1_lbl, line1_val = "地点", (x.target and x.target.region) or "-"
+      line2_lbl, line2_val = "逃犯", x.target and string.format("%s (%s)", x.target.name or "-", x.target.id or "-") or "-"
+      line3_lbl, line3_val = "提示", "手动找到/击杀后自动砍头交差续跑"
+      foot_txt = string.format("交差：%d · #stop 取消 | %s", (x.stats and x.stats.done) or 0, dur_str)
+    else
+      badge = "#fb7185"
+      title = "薛仁贵逃犯 · " .. tostring(x.state or "-")
+      line1_lbl, line1_val = "区域", (x.target and x.target.region) or "-"
+      line2_lbl, line2_val = "逃犯", (x.target and x.target.name) or "-"
+      line3_lbl, line3_val = "标识", (x.target and x.target.id) or "-"
+      foot_txt = string.format("交差次数：%d  |  耗时：%s", (x.stats and x.stats.done) or 0, dur_str)
+    end
   elseif mod_name == "zk" then
     badge = "#a78bfa"
     local z = XYJ.zhongkui or {}
