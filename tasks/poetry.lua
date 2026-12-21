@@ -285,8 +285,8 @@ XYJ.events.on("hp:updated", function(d)
     if (d.force or 0) >= 30 then
       if now - Poetry.last_regen_at >= 3 then
         Poetry.last_regen_at = now
-        XYJ.log("INFO", string.format("[Poetry] 精神偏低 (%d/%d)，自动 exert regenerate 回神", d.sen or 0, max_sen))
-        XYJ.sender.send("exert regenerate")
+        XYJ.log("INFO", string.format("[Poetry] 精神偏低 (%d/%d)，自动 exert refresh 回神", d.sen or 0, max_sen))
+        XYJ.sender.send("exert refresh")
       end
     else
       XYJ.log("WARN", string.format("[Poetry] 精神低于 50%% (%d/%d) 且内力不足 (%d)，为防晕倒自动暂停！", d.sen or 0, max_sen, d.force or 0))
