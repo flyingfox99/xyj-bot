@@ -51,6 +51,7 @@ Obstacles.guards = {
   { region="隐雾山",   room="/d/qujing/yinwu/lukou",        block_msg="山妖呲牙咧嘴地死活不让你过",         id="shan yao",        name="山妖",     exp=500000,  dx_years=400,  max_kee=0,    eff_skill=80,  exempt_family=nil, killable=true },
   { region="梅山",     room="/d/meishan/jixian",            block_msg="郭申一横手中青锋剑，喝道：此为我梅山要地", id="guo shen",   name="郭申",     exp=800000,  dx_years=0,    max_kee=1000, eff_skill=217, exempt_family=nil, killable=true },
   { region="梅山",     room="/d/meishan/jixian",            block_msg="直健将黄铜禅杖提了起来，对着你说：先问问它答应不！", id="zhi jian", name="直健", exp=790000, dx_years=0, max_kee=1000, eff_skill=217, exempt_family=nil, killable=true },
+  { region="天竺国",   room="/d/qujing/tianzhu/wumen",      block_msg="皇宫伺卫将枪一横，威严地喝了一声：禁行！", id="si wei", name="皇宫伺卫", exp=160000, dx_years=0, max_kee=1600, eff_skill=160, exempt_family=nil, killable=false },
   { region="灵山",     room="/d/qujing/lingshan/siqian",    block_msg="阿傩将你轻拦：我佛祖暂不待客也",     id="anuo zunzhe",     name="阿傩尊者", exp=1200000, dx_years=2500, max_kee=2000, eff_skill=135, exempt_family=nil, killable=false },
 }
 

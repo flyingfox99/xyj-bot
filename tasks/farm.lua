@@ -130,10 +130,12 @@ local GOLD_ZONES = {
     },
   },
   {
-    key     = "tianzhu",
-    label   = "天竺片区",
-    hub     = "tianzhu",
-    targets = {
+    key         = "tianzhu",
+    label       = "天竺片区",
+    hub         = "tianzhu",
+    manual_only = true,
+    manual_hint = "进午门需先在天竺十字街头接绣球触发剧情，满足后请用 #farm gold tianzhu 单刷",
+    targets     = {
       {
         key        = "tianzhu_king",
         name       = "天竺国王",
@@ -154,10 +156,12 @@ local GOLD_ZONES = {
     },
   },
   {
-    key     = "huangfeng",
-    label   = "黄风岭片区",
-    hub     = "huangfeng",
-    targets = {
+    key         = "huangfeng",
+    label       = "黄风岭片区",
+    hub         = "huangfeng",
+    manual_only = true,
+    manual_hint = "进黄风洞需同时携带定风丹并变身花脚蚊子，备齐后请用 #farm gold huangfeng 单刷",
+    targets     = {
       {
         key        = "huangfeng",
         name       = "黄风怪",
@@ -351,8 +355,11 @@ local function build_gold_queue(zone_filter)
   local queue = {}
 
   for _, z in ipairs(GOLD_ZONES) do
-    if (not zone_filter or zone_filter == "" or z.key == zone_filter) then
-      if z.skip_family and fam == z.skip_family then
+    local explicit = (zone_filter and zone_filter ~= "")
+    if (not explicit or z.key == zone_filter) then
+      if z.manual_only and not explicit then
+        XYJ.log("INFO", string.format("[Farm] 默认路线自动跳过【%s】（%s）", z.label, z.manual_hint or "需前置条件"))
+      elseif z.skip_family and fam == z.skip_family then
         XYJ.log("INFO", string.format("[Farm] 自动跳过本门派片区【%s】", z.label))
       else
         for _, t in ipairs(z.targets) do
@@ -813,7 +820,7 @@ function Farm.list()
     "\n<cyan>──────────────────────────【刷金片区与刷装代号】──────────────────────────<reset>",
     "  <yellow>■ 刷金片区 (#farm gold [片区] [loop [分钟]])<reset>",
     "    changan(秦安 1.11金) | putuo(普陀3怪 3.10金) | gao(高老庄2怪 2.02金)",
-    "    tianzhu(天竺国王 0.54金) | huangfeng(黄风怪 10.02金) | meishan(二郎 1.21金)",
+    "    tianzhu(天竺国王 0.54金·需单刷) | huangfeng(黄风怪 10.02金·需定风丹+变蚊子单刷) | meishan(二郎 1.21金)",
     "",
     "  <yellow>■ 定点刷穿戴装 (#farm gear <代号>)<reset>",
   }
@@ -887,7 +894,47 @@ XYJ.reg_trigger(tempRegexTrigger("^(?:你从.+(?:身上(?:搜出|除下)|中拿�
   set_timer("loot_next", 0.25, step_loot)
 end))
 
--- 4. 负重护栏监测
+-- 4. 昏迷苏醒护栏（防被机关/三昧神风吹晕后盲发 fly 导致中断）
+XYJ.reg_trigger(tempRegexTrigger("你的眼前一黑，接着什么也不知道了", function()
+  if not is_active() or Farm.state == "UNCONSCIOUS" then return end
+  clear_timers()
+  Farm.state        = "UNCONSCIOUS"
+  Farm.at_room      = false
+  Farm.cur_zone_key = nil
+  Farm._loot_waiting = false
+  if XYJ.fly      then XYJ.fly.cancel() end
+  if XYJ.walker   then XYJ.walker.stop() end
+  if XYJ.combat   and XYJ.combat.active then XYJ.combat.stop("角色昏迷暂停") end
+  if XYJ.recovery and XYJ.recovery.active then XYJ.recovery.stop() end
+  XYJ.log("WARN", "[Farm] 检测到角色昏迷！已暂停寻路与飞行，静候苏醒后自动恢复并继续...")
+end))
+
+XYJ.reg_trigger(tempRegexTrigger("慢慢地你终于又有了知觉", function()
+  if not is_active() or Farm.state ~= "UNCONSCIOUS" then return end
+  XYJ.log("OK", "[Farm] 角色已苏醒！1.5s 后自动恢复状态并安全续跑")
+  set_timer("wake_recover", 1.5, function()
+    if not is_active() or Farm.state ~= "UNCONSCIOUS" then return end
+    Farm.state = "RECOVER"
+    XYJ.recovery.start(function()
+      if not is_active() then return end
+      if Farm.mode == "gold" then
+        Farm.plan_idx = Farm.plan_idx + 1
+        if Farm.overweight or Farm.plan_idx > #Farm.plan_queue then
+          settle_in_changan()
+        else
+          run_next_gold()
+        end
+      else
+        XYJ.fly.go("changan", function()
+          XYJ.log("WARN", "[Farm] 刷装期间遭遇昏迷，已苏醒恢复并返回长安中心")
+          XYJ.runner.release("昏迷后安全返回")
+        end)
+      end
+    end)
+  end)
+end))
+
+-- 5. 负重护栏监测
 XYJ.reg_trigger(tempRegexTrigger("(?:对你而言太重了|拿不动|负重不足|负重太高|负荷过重)", function()
   if is_active() and (Farm.state == "LOOT" or Farm.state == "FIGHT") then
     Farm.overweight = true
