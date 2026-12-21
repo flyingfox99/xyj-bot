@@ -18,6 +18,10 @@ local Farm = {
   cash_found       = { gold = 0, silver = 0, coin = 0 },
   _scanning_cash   = false,
   _npc_seen        = false,
+  _loot_queue      = {},     -- 顺序摸尸队列：{ { id=..., is_sell=bool, retries=0, recorded=false }, ... }
+  _loot_idx        = 1,
+  _loot_waiting    = false,
+  _loot_done_cb    = nil,
   timers           = {},
   stats            = { rounds = 0, killed = 0, sold = 0, gears = 0 },
 }
@@ -136,8 +140,14 @@ local GOLD_ZONES = {
         id         = "guo wang",
         min_exp    = 350000,
         est_gold   = 0.54,
-        walk       = { "north", "north", "north", "north" },
-        leave_walk = { "north" },
+        -- 由 fly_homing 归位至 /d/qujing/tianzhu/jiedao14 后出发（经西门/十字街头/午门/朝阳殿至金銮殿）
+        walk       = {
+          "west", "west", "west",
+          "south", "south", "south", "south",
+          "east", "east", "east",
+          "north", "north", "north", "north",
+        },
+        leave_walk = { "north" }, -- 退至御花园 (outdoors)
         loot       = { "gold", "silver", "longpao", "zuan jie" },
         sell_ids   = { "longpao", "zuan jie" },
       },
@@ -149,25 +159,14 @@ local GOLD_ZONES = {
     hub     = "huangfeng",
     targets = {
       {
-        key        = "wang_nainai",
-        name       = "王奶奶",
-        id         = "wang nainai",
-        min_exp    = 20000,
-        est_gold   = 1.02,
-        walk       = { "southdown", "southdown", "south", "south", "south" },
-        leave_walk = { "north", "north" },
-        loot       = { "gold", "silver" },
-        sell_ids   = {},
-      },
-      {
         key        = "huangfeng",
         name       = "黄风怪",
         id         = "huangfeng guai",
         min_exp    = 1200000,
         est_gold   = 10.02,
-        walk       = { "eastup", "northup", "northdown", "north", "north" },
-        from_prev  = { wang_nainai = { "north", "north", "northup", "northup", "eastup", "northup", "northdown", "north", "north" } },
-        leave_walk = { "south", "south", "southup" },
+        -- fly huangfeng 固定落点 /d/qujing/huangfeng/dongkou，直下 3 步至 in3（原王奶奶 chufang 为单向不可达孤岛已移除）
+        walk       = { "northdown", "north", "north" },
+        leave_walk = { "south", "south", "southup" }, -- 退回 dongkou (outdoors)
         loot       = { "gold", "silver" },
         sell_ids   = {},
       },
@@ -332,6 +331,10 @@ local function shutdown(reason)
   Farm.overweight     = false
   Farm._scanning_cash = false
   Farm._npc_seen      = false
+  Farm._loot_queue    = {}
+  Farm._loot_idx      = 1
+  Farm._loot_waiting  = false
+  Farm._loot_done_cb  = nil
   if XYJ.fly      then XYJ.fly.cancel() end
   if XYJ.walker   then XYJ.walker.stop() end
   if XYJ.combat   and XYJ.combat.active then XYJ.combat.stop("刷金刷装模块退出") end
@@ -364,6 +367,89 @@ local function build_gold_queue(zone_filter)
 end
 
 local run_next_gold, leave_current_room, settle_in_changan, sell_next_loot, go_bank_and_deposit, finish_gold_round
+
+-- 通用随机落点归位封装：飞抵 hub 后若 fly_homing 中有该枢纽归位表，先归位至 anchor 再执行 walk
+local function fly_and_walk(hub, walk_steps, cb)
+  XYJ.fly.go(hub, function(ok, reason)
+    if not is_active() then return end
+    if not ok then
+      cb(false, "飞行失败: " .. tostring(reason))
+      return
+    end
+    local function do_main_walk()
+      if not is_active() then return end
+      if not walk_steps or #walk_steps == 0 then
+        cb(true, "arrived")
+        return
+      end
+      XYJ.walker.walk(walk_steps, function(ok2, r2)
+        if not is_active() then return end
+        cb(ok2, r2)
+      end)
+    end
+
+    local h_info = XYJ.fly_homing and XYJ.fly_homing[hub]
+    local landed = XYJ.walker and XYJ.walker.last_room
+    if h_info and h_info.homing and landed and h_info.homing[landed] then
+      local h_steps = h_info.homing[landed]
+      if #h_steps > 0 then
+        XYJ.log("INFO", string.format("[Farm] 检测到随机落点 %s，先归位至 %s (%d 步)...",
+          landed, h_info.anchor, #h_steps))
+        XYJ.walker.walk(h_steps, function(hok, hr)
+          if not is_active() then return end
+          if not hok then
+            cb(false, "归位受阻: " .. tostring(hr))
+            return
+          end
+          do_main_walk()
+        end)
+        return
+      end
+    end
+    do_main_walk()
+  end)
+end
+
+-- 顺序摸尸引擎：遇 busy 延迟 1.2s 重试（单条最多 4 次），实捡才登记至 loot_bag
+local function step_loot()
+  if not is_active() or Farm.state ~= "LOOT" then return end
+  if Farm._loot_idx > #Farm._loot_queue then
+    Farm._loot_waiting = false
+    local done = Farm._loot_done_cb
+    Farm._loot_done_cb = nil
+    if done then done() end
+    return
+  end
+  local cur = Farm._loot_queue[Farm._loot_idx]
+  Farm._loot_waiting = true
+  XYJ.sender.send("get " .. cur.id .. " from corpse")
+  set_timer("loot_step", 0.9, function()
+    if not is_active() or Farm.state ~= "LOOT" then return end
+    Farm._loot_waiting = false
+    Farm._loot_idx = Farm._loot_idx + 1
+    step_loot()
+  end)
+end
+
+local function start_loot_sequence(loot_list, sell_list, done_fn)
+  local sell_set = {}
+  for _, sid in ipairs(sell_list or {}) do sell_set[sid] = true end
+  Farm._loot_queue   = {}
+  Farm._loot_idx     = 1
+  Farm._loot_waiting = false
+  Farm._loot_done_cb = done_fn
+  for _, lid in ipairs(loot_list or { "gold", "silver" }) do
+    table.insert(Farm._loot_queue, {
+      id       = lid,
+      is_sell  = (sell_set[lid] == true),
+      retries  = 0,
+      recorded = false,
+    })
+  end
+  Farm.state = "LOOT"
+  -- 战斗结束稍等 0.4s 避开尾帧 busy
+  set_timer("loot_start", 0.4, step_loot)
+end
 
 leave_current_room = function(after_fn)
   local t = Farm.cur_target
@@ -412,17 +498,8 @@ run_next_gold = function()
           if not is_active() or Farm.state ~= "FIGHT" then return end
           if ok then
             Farm.stats.killed = Farm.stats.killed + 1
-            Farm.state = "LOOT"
-            local cmds = {}
-            for _, lid in ipairs(t.loot or { "gold", "silver" }) do
-              table.insert(cmds, "get " .. lid .. " from corpse")
-            end
-            for _, sid in ipairs(t.sell_ids or {}) do
-              table.insert(Farm.loot_bag, sid)
-            end
-            XYJ.sender.send_batch(cmds)
-            set_timer("post_loot", 1.4, function()
-              if not is_active() or Farm.state ~= "LOOT" then return end
+            start_loot_sequence(t.loot or { "gold", "silver" }, t.sell_ids or {}, function()
+              if not is_active() then return end
               if Farm.overweight then
                 XYJ.log("WARN", "[Farm] 触发负重护栏！立刻中断本轮剩余目标，回长安卖装存钱")
                 leave_current_room(settle_in_changan)
@@ -468,23 +545,15 @@ run_next_gold = function()
       if not is_active() then return end
       Farm.state = "TRAVEL"
       XYJ.log("INFO", string.format("[Farm] 前往 [%s] %s -> fly %s (%d 步)", z.label, t.name, z.hub, #t.walk))
-      XYJ.fly.go(z.hub, function(ok, reason)
+      fly_and_walk(z.hub, t.walk, function(ok2, r2)
         if not is_active() then return end
-        if not ok then
-          XYJ.log("WARN", "[Farm] 飞行失败：" .. tostring(reason))
-          XYJ.runner.release("飞行失败")
+        if not ok2 then
+          XYJ.log("WARN", "[Farm] 前往目标受阻：" .. tostring(r2) .. "，跳过")
+          Farm.plan_idx = Farm.plan_idx + 1
+          run_next_gold()
           return
         end
-        XYJ.walker.walk(t.walk, function(ok2, r2)
-          if not is_active() then return end
-          if not ok2 then
-            XYJ.log("WARN", "[Farm] 前往目标受阻：" .. tostring(r2) .. "，跳过")
-            Farm.plan_idx = Farm.plan_idx + 1
-            run_next_gold()
-            return
-          end
-          arrive_and_check()
-        end)
+        arrive_and_check()
       end)
     end)
   end
@@ -694,43 +763,36 @@ function Farm.start_gear(code)
   Farm.state      = "TRAVEL"
 
   XYJ.log("OK", string.format("[Farm] 启动定点刷装：%s <- %s(%s) -> fly %s", g.label, g.npc_name, g.npc_id, g.hub))
-  XYJ.fly.go(g.hub, function(ok, reason)
+  fly_and_walk(g.hub, g.walk, function(ok2, r2)
     if not is_active() then return end
-    if not ok then
-      XYJ.log("WARN", "[Farm] 飞行失败：" .. tostring(reason))
-      XYJ.runner.release("飞行失败")
+    if not ok2 then
+      XYJ.log("WARN", "[Farm] 前往刷装点受阻：" .. tostring(r2))
+      XYJ.runner.release("寻路受阻")
       return
     end
-    XYJ.walker.walk(g.walk, function(ok2, r2)
-      if not is_active() then return end
-      if not ok2 then
-        XYJ.log("WARN", "[Farm] 前往刷装点受阻：" .. tostring(r2))
-        XYJ.runner.release("寻路受阻")
+    Farm.at_room   = true
+    Farm.state     = "CHECK_NPC"
+    Farm._npc_seen = false
+    XYJ.sender.send("look")
+    set_timer("gear_check", 1.2, function()
+      if not is_active() or Farm.state ~= "CHECK_NPC" then return end
+      if not Farm._npc_seen then
+        XYJ.log("WARN", string.format("[Farm] 目标 %s(%s) 当前未刷新，请稍后再试", g.npc_name, g.npc_id))
+        leave_current_room(function() XYJ.runner.release("目标未刷新") end)
         return
       end
-      Farm.at_room   = true
-      Farm.state     = "CHECK_NPC"
-      Farm._npc_seen = false
-      XYJ.sender.send("look")
-      set_timer("gear_check", 1.2, function()
-        if not is_active() or Farm.state ~= "CHECK_NPC" then return end
-        if not Farm._npc_seen then
-          XYJ.log("WARN", string.format("[Farm] 目标 %s(%s) 当前未刷新，请稍后再试", g.npc_name, g.npc_id))
-          leave_current_room(function() XYJ.runner.release("目标未刷新") end)
+      Farm.state = "FIGHT"
+      XYJ.combat.engage(g.npc_id, { kill_mode = true, follow = false }, function(ok3, r3)
+        if not is_active() or Farm.state ~= "FIGHT" then return end
+        if not ok3 then
+          XYJ.log("WARN", "[Farm] 刷装战斗中止：" .. tostring(r3))
+          XYJ.runner.release("刷装战斗中止")
           return
         end
-        Farm.state = "FIGHT"
-        XYJ.combat.engage(g.npc_id, { kill_mode = true, follow = false }, function(ok3, r3)
-          if not is_active() or Farm.state ~= "FIGHT" then return end
-          if not ok3 then
-            XYJ.log("WARN", "[Farm] 刷装战斗中止：" .. tostring(r3))
-            XYJ.runner.release("刷装战斗中止")
-            return
-          end
-          Farm.state = "LOOT"
-          XYJ.sender.send("get " .. g.gear_id .. " from corpse")
+        start_loot_sequence({ g.gear_id }, {}, function()
+          if not is_active() then return end
           XYJ.sender.send("get " .. g.gear_id)
-          set_timer("gear_return", 1.5, function()
+          set_timer("gear_return", 0.8, function()
             if not is_active() then return end
             Farm.stats.gears = Farm.stats.gears + 1
             leave_current_room(function()
@@ -751,7 +813,7 @@ function Farm.list()
     "\n<cyan>──────────────────────────【刷金片区与刷装代号】──────────────────────────<reset>",
     "  <yellow>■ 刷金片区 (#farm gold [片区] [loop [分钟]])<reset>",
     "    changan(秦安 1.11金) | putuo(普陀3怪 3.10金) | gao(高老庄2怪 2.02金)",
-    "    tianzhu(天竺国王 0.54金) | huangfeng(黄风怪+王奶奶 11.04金) | meishan(二郎 1.21金)",
+    "    tianzhu(天竺国王 0.54金) | huangfeng(黄风怪 10.02金) | meishan(二郎 1.21金)",
     "",
     "  <yellow>■ 定点刷穿戴装 (#farm gear <代号>)<reset>",
   }
@@ -785,7 +847,47 @@ XYJ.reg_trigger(tempRegexTrigger("^  .+\\(([A-Za-z0-9_ -]+)\\)", function()
   end
 end))
 
--- 2. 负重护栏监测
+-- 2. 摸尸 busy 重试（延迟 1.2s，单条最多重试 4 次）
+XYJ.reg_trigger(tempRegexTrigger("^(?:你上一个动作还没有完成|你现在正忙着呢|你正忙着呢)", function()
+  if not is_active() or Farm.state ~= "LOOT" or not Farm._loot_waiting then return end
+  local cur = Farm._loot_queue[Farm._loot_idx]
+  if not cur then return end
+  if Farm.timers["loot_step"] then
+    killTimer(Farm.timers["loot_step"])
+    Farm.timers["loot_step"] = nil
+  end
+  Farm._loot_waiting = false
+  if cur.retries < 4 then
+    cur.retries = cur.retries + 1
+    XYJ.log("INFO", string.format("[Farm] 摸尸 busy，1.2s 后重试 get %s from corpse (%d/4)", cur.id, cur.retries))
+    set_timer("loot_retry", 1.2, step_loot)
+  else
+    XYJ.log("WARN", string.format("[Farm] 摸尸 get %s from corpse 重试达上限，跳过", cur.id))
+    Farm._loot_idx = Farm._loot_idx + 1
+    step_loot()
+  end
+end))
+
+-- 3. 实捡实记：仅当真正从尸体或地面拾取到该战利品时，才登记进待卖清单（对标 cmds/std/get.c）
+XYJ.reg_trigger(tempRegexTrigger("^(?:你从.+(?:身上(?:搜出|除下)|中拿出)|你捡起).+。", function()
+  if not is_active() or Farm.state ~= "LOOT" or not Farm._loot_waiting then return end
+  local cur = Farm._loot_queue[Farm._loot_idx]
+  if not cur then return end
+  if cur.is_sell and not cur.recorded then
+    cur.recorded = true
+    table.insert(Farm.loot_bag, cur.id)
+    XYJ.log("OK", string.format("[Farm] 实捡待卖战利品 -> %s", cur.id))
+  end
+  if Farm.timers["loot_step"] then
+    killTimer(Farm.timers["loot_step"])
+    Farm.timers["loot_step"] = nil
+  end
+  Farm._loot_waiting = false
+  Farm._loot_idx = Farm._loot_idx + 1
+  set_timer("loot_next", 0.25, step_loot)
+end))
+
+-- 4. 负重护栏监测
 XYJ.reg_trigger(tempRegexTrigger("(?:对你而言太重了|拿不动|负重不足|负重太高|负荷过重)", function()
   if is_active() and (Farm.state == "LOOT" or Farm.state == "FIGHT") then
     Farm.overweight = true
