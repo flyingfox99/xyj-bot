@@ -1,7 +1,11 @@
 -- ~/xyj-bot/core/recovery.lua
+-- 自动疗伤 / 回血 / 回神 / 打坐 / 冥思状态机（对标 cmds/std/meditate.c & exercise.c）
 local Recovery = {
-  active = false,
-  on_done = nil,
+  active         = false,
+  on_done        = nil,
+  hp_timer       = nil,
+  watchdog_timer = nil,
+  watchdog_hits  = 0,
   cfg = {
     eff_heal_pct = 95,   -- 气血/精神上限低于95%则疗伤
     kee_pct      = 0.85, -- 当前气血低于上限85%则 recover
@@ -10,8 +14,66 @@ local Recovery = {
     mana_pct     = 0.85, -- 法力低于85%则冥思
     dazuo_step   = 100,
     mingsi_step  = 100,
-  }
+    watchdog_sec = 16,   -- 打坐/冥思超时看门狗（秒）
+  },
 }
+
+local function clear_timers()
+  if Recovery.hp_timer then
+    pcall(killTimer, Recovery.hp_timer)
+    Recovery.hp_timer = nil
+  end
+  if Recovery.watchdog_timer then
+    pcall(killTimer, Recovery.watchdog_timer)
+    Recovery.watchdog_timer = nil
+  end
+end
+
+local function schedule_hp(delay)
+  if Recovery.hp_timer then
+    pcall(killTimer, Recovery.hp_timer)
+    Recovery.hp_timer = nil
+  end
+  Recovery.hp_timer = XYJ.reg_timer(tempTimer(delay or 1.0, function()
+    Recovery.hp_timer = nil
+    if Recovery.active then XYJ.sender.send("hp") end
+  end))
+end
+
+local function arm_watchdog()
+  if Recovery.watchdog_timer then
+    pcall(killTimer, Recovery.watchdog_timer)
+    Recovery.watchdog_timer = nil
+  end
+  Recovery.watchdog_timer = XYJ.reg_timer(tempTimer(Recovery.cfg.watchdog_sec, function()
+    Recovery.watchdog_timer = nil
+    if not Recovery.active then return end
+    Recovery.watchdog_hits = Recovery.watchdog_hits + 1
+    if Recovery.watchdog_hits >= 4 then
+      XYJ.log("WARN", "[Recovery] 连续看门狗超时，强制结束恢复并交还控制权")
+      local cb = Recovery.on_done
+      Recovery.active = false
+      Recovery.on_done = nil
+      clear_timers()
+      if cb then pcall(cb) end
+      return
+    end
+    XYJ.log("WARN", string.format("[Recovery] 恢复等待超时 (%ds)，自动补发 hp 重新推进 (%d/3)",
+      Recovery.cfg.watchdog_sec, Recovery.watchdog_hits))
+    XYJ.sender.send("hp")
+    arm_watchdog()
+  end))
+end
+
+local function finish_recovery(msg)
+  clear_timers()
+  Recovery.active = false
+  Recovery.watchdog_hits = 0
+  XYJ.log("OK", msg or "[Recovery] 状态已满")
+  local cb = Recovery.on_done
+  Recovery.on_done = nil
+  if cb then pcall(cb) end
+end
 
 function Recovery.needs_recovery()
   local d = XYJ.status.data
@@ -26,48 +88,52 @@ function Recovery.needs_recovery()
 end
 
 function Recovery.start(cb)
+  clear_timers()
   Recovery.active = true
   Recovery.on_done = cb
+  Recovery.watchdog_hits = 0
   XYJ.log("INFO", "[Recovery] 开始状态检查与恢复")
+  arm_watchdog()
   XYJ.sender.send("hp")
 end
 
 function Recovery.stop()
+  clear_timers()
   Recovery.active = false
   Recovery.on_done = nil
+  Recovery.watchdog_hits = 0
   XYJ.log("INFO", "[Recovery] 已停止")
 end
 
 local function step(d)
   if not Recovery.active then return end
+  Recovery.watchdog_hits = 0
   local need, reason = Recovery.needs_recovery()
   if not need then
-    Recovery.active = false
-    XYJ.log("OK", "[Recovery] 状态已满")
-    local cb = Recovery.on_done
-    Recovery.on_done = nil
-    if cb then pcall(cb) end
+    finish_recovery("[Recovery] 状态已满")
     return
   end
+
+  arm_watchdog()
 
   if reason == "heal_kee" or reason == "heal_sen" then
     if d.force >= 50 then
       XYJ.sender.send("exert heal")
-      XYJ.reg_timer(tempTimer(2.5, function() if Recovery.active then XYJ.sender.send("hp") end end))
+      schedule_hp(2.5)
     else
       XYJ.sender.send("exercise " .. math.min(Recovery.cfg.dazuo_step, math.max(20, math.floor(d.kee * 0.4))))
     end
   elseif reason == "recover" then
     if d.force >= 30 then
       XYJ.sender.send("exert recover")
-      XYJ.reg_timer(tempTimer(1.2, function() if Recovery.active then XYJ.sender.send("hp") end end))
+      schedule_hp(1.2)
     else
       XYJ.sender.send("exercise 30")
     end
   elseif reason == "refresh" then
     if d.force >= 30 then
       XYJ.sender.send("exert refresh")
-      XYJ.reg_timer(tempTimer(1.2, function() if Recovery.active then XYJ.sender.send("hp") end end))
+      schedule_hp(1.2)
     else
       XYJ.sender.send("exercise 30")
     end
@@ -82,13 +148,46 @@ end
 
 XYJ.events.on("hp:updated", step)
 
--- 捕获打坐/冥思完成提示，自动再刷一次 hp 进入下一拍
-XYJ.reg_trigger(tempRegexTrigger("你运功完毕|你将内息走了个小周天|你行功完毕|你从入定中醒来|你睁开眼睛|你现在精气不足|你现在的气太少了", function()
+-- 1. 捕获 meditate.c & exercise.c 全部精确完成/低收益/状态不足文案，自动刷 hp 推进下一拍
+XYJ.reg_trigger(tempRegexTrigger(
+  "你冥想完毕，睁开眼睛定了定神，站了起来。|但是当你睁开眼睛，只觉得脑中一片空白。|" ..
+  "你行功完毕，吸一口气，缓缓站了起来。|但是当你行功完毕，只觉得全身发麻。|" ..
+  "你运功完毕|你将内息走了个小周天|你从入定中醒来|" ..
+  "你现在精神太差了，进行冥思将会迷失|你现在身体状况太差了，无法集中精神|" ..
+  "你现在的气太少了，无法产生内息运行全身经脉|你现在精气不足|" ..
+  "你最少要花 10 点「[神气]」才能(?:冥思|练功)",
+  function()
+    if Recovery.active then
+      schedule_hp(0.8)
+    end
+  end
+))
+
+-- 2. 打坐/冥思遇 busy，延迟 1.5s 重新刷 hp 推进
+XYJ.reg_trigger(tempRegexTrigger("^你现在正忙着呢。", function()
   if Recovery.active then
-    XYJ.reg_timer(tempTimer(1.0, function()
-      if Recovery.active then XYJ.sender.send("hp") end
-    end))
+    schedule_hp(1.5)
   end
 end))
+
+-- 3. 安全区禁练 / 未激发内功 / 战斗打断：优雅结束恢复并回调，防止死循环
+XYJ.reg_trigger(tempRegexTrigger(
+  "^安全区内禁止练功。|^你必须先用 enable 选择你要用的内功心法。",
+  function()
+    if Recovery.active then
+      finish_recovery("[Recovery] 当前环境不支持打坐/冥思，已跳过并继续后续流程")
+    end
+  end
+))
+
+XYJ.reg_trigger(tempRegexTrigger(
+  "^战斗中冥思──找死吗？|^战斗中不能练内功，会走火入魔。",
+  function()
+    if Recovery.active then
+      XYJ.log("WARN", "[Recovery] 检测到战斗状态，已中止恢复")
+      Recovery.stop()
+    end
+  end
+))
 
 return Recovery
