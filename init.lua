@@ -459,7 +459,7 @@ XYJ.help.register("task",   "#kf [loop|reward|cancel|stop]",     "开封府买�
 XYJ.help.register("task",   "#xue [loop|cancel|stop]",    "长安薛仁贵抓逃犯（需刀/剑、武学≥10万、官职≤300）", true)
 XYJ.help.register("task",   "#zk / #zhongkui [loop|cancel|stop]","长安钟馗捉鬼（领符巡逻匹配 burn seal 交差）", true)
 XYJ.help.register("task",   "#ld / #liandan [loop|stop]", "神农岛炼丹（需武学≥30万/已学潜能≥20万/50两银）", true)
-XYJ.help.register("task",   "#farm <gold|gear|list|stop>","片区刷金自动卖装存钱 / 定点刷装（#farm list）", true)
+XYJ.help.register("task",   "#farm <gold|gear|list|stop>","片区刷金(默认5区含sea/meishan;剧情区可单刷)/定点刷装", true)
 XYJ.help.register("task",   "#poem / #duishi [go|stop]",  "乐府诗社/蘅芜院自动对诗（319首0碰撞题库+回神）", true)
 XYJ.help.register("task",   "#bet <注> <轮> [盈] [损]",   "长安乐坊4房风控博彩（#bet go <1~4> / #bet stop）", true)
 

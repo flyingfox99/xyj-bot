@@ -267,7 +267,7 @@ local GOLD_ZONES = {
   },
 }
 
--- ======================== 10 档定点刷穿戴装代号池 ========================
+-- ======================== 9 档定点刷穿戴装代号池 ========================
 local GEAR_TARGETS = {
   baiyang = {
     label = "白羊圣衣 (armor=90)", gear_id = "baiyang shengyi",
@@ -935,21 +935,30 @@ function Farm.start_gear(code)
 end
 
 function Farm.list()
+  local hr = string.rep("=", 76)
+  local title = string.rep("=", 27) .. "【刷金片区与刷装代号】" .. string.rep("=", 27)
   local lines = {
-    "\n<cyan>──────────────────────────【刷金片区与刷装代号】──────────────────────────<reset>",
-    "  <yellow>■ 刷金片区 (#farm gold [片区] [loop [分钟]])<reset>",
-    "    changan(秦安 1.11金) | putuo(普陀3怪 3.10金) | gao(高老庄2怪 2.02金) | sea(东海龙宫3怪 3.12金·需避水咒)",
-    "    meishan(集仙坡双将 0.34金) | tianzhu(天竺国王 0.54金·单刷) | huangfeng(黄风怪 10.02金·单刷)",
+    "\n<cyan>" .. title .. "<reset>",
+    "  <yellow>■ 默认刷金片区 (#farm gold [片区] [loop [分钟]])<reset>",
+    "    <white>changan   <reset>长安片区：秦安 (1.11金；将军府自动跳过)",
+    "    <white>putuo     <reset>普陀片区：掌禅僧 / 游方行者 / 净瓶使者 (3.10金；普陀跳过)",
+    "    <white>gao       <reset>高老庄：高婆 / 高小姐 (2.02金)",
+    "    <white>meishan   <reset>梅山集仙坡双将：郭申 / 直健，顺手卖青锋剑+禅杖 (0.34金)",
+    "    <white>sea       <reset>东海龙宫：龙表弟 / 龟八斗 / 龙婆 (3.12金；需避水咒，无则跳过)",
+    "",
+    "  <yellow>■ 剧情门槛片区（默认跳过，满足前置后支持单刷）<reset>",
+    "    <white>tianzhu   <reset>天竺国王 (0.54金) <light_grey>需先在十字街头接绣球 -> #farm gold tianzhu<reset>",
+    "    <white>huangfeng <reset>黄风怪 (10.02金)  <light_grey>需定风丹+变身花脚蚊子 -> #farm gold huangfeng<reset>",
     "",
     "  <yellow>■ 定点刷穿戴装 (#farm gear <代号>)<reset>",
   }
   local order = { "baiyang", "shoupi", "shoupi_low", "jiasha", "jinjia", "jinniu", "panlong", "wufeng", "qingfeng" }
   for _, k in ipairs(order) do
     local g = GEAR_TARGETS[k]
-    table.insert(lines, string.format("    <white>%-12s<reset> %s  <dim_grey>← %s (建议≥%d万)<reset>",
+    table.insert(lines, string.format("    <white>%-10s<reset>%s  <light_grey>← %s (建议≥%d万)<reset>",
       k, g.label, g.npc_name, math.floor(g.min_exp / 10000)))
   end
-  table.insert(lines, "<cyan>──────────────────────────────────────────────────────────────────────────<reset>\n")
+  table.insert(lines, "<cyan>" .. hr .. "<reset>\n")
   local out = table.concat(lines, "\n")
   tempTimer(0, function() cecho(out) end)
 end
