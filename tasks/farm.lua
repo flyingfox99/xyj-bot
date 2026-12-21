@@ -182,15 +182,27 @@ local GOLD_ZONES = {
     hub     = "meishan",
     targets = {
       {
-        key        = "erlang",
-        name       = "二郎真君",
-        id         = "erlang zhenjun",
-        min_exp    = 2200000,
-        est_gold   = 1.21,
-        walk       = { "east", "east", "northeast", "northup", "northwest", "northup", "northup" },
-        leave_walk = {}, -- outdoors
-        loot       = { "gold", "silver", "sanliang spear", "golden armor" },
-        sell_ids   = { "sanliang spear", "golden armor" },
+        key        = "guo_shen",
+        name       = "郭申",
+        id         = "guo shen",
+        min_exp    = 1200000,
+        est_gold   = 0.14,
+        walk       = { "east", "east", "northeast", "northup", "northwest" },
+        leave_walk = {}, -- /d/meishan/jixian outdoors
+        loot       = { "gold", "silver", "qingfeng sword" },
+        sell_ids   = { "qingfeng sword" },
+      },
+      {
+        key        = "zhi_jian",
+        name       = "直健",
+        id         = "zhi jian",
+        min_exp    = 1200000,
+        est_gold   = 0.20,
+        walk       = { "east", "east", "northeast", "northup", "northwest" },
+        from_prev  = { guo_shen = {} }, -- 同房双将，无需移动直接连杀
+        leave_walk = {}, -- /d/meishan/jixian outdoors
+        loot       = { "gold", "silver", "huangtong chanzhang" },
+        sell_ids   = { "huangtong chanzhang" },
       },
     },
   },
@@ -234,13 +246,6 @@ local GEAR_TARGETS = {
     npc_name = "亚鲁迪巴", npc_id = "aldebaran", min_exp = 1500000,
     hub = "kaifeng",
     walk = { "east", "northeast", "southup", "westup", "northup", "eastup", "southup" },
-    leave_walk = {},
-  },
-  sanliang = {
-    label = "三尖两刃枪 (damage=80)", gear_id = "sanliang spear",
-    npc_name = "二郎真君", npc_id = "erlang zhenjun", min_exp = 2200000,
-    hub = "meishan",
-    walk = { "east", "east", "northeast", "northup", "northwest", "northup", "northup" },
     leave_walk = {},
   },
   panlong = {
@@ -375,11 +380,20 @@ end
 
 local run_next_gold, leave_current_room, settle_in_changan, sell_next_loot, go_bank_and_deposit, finish_gold_round
 
--- 安全飞行封装：若因气血/精神/法力不足导致起飞失败，自动 Recovery 后重试 1 次
-local function safe_fly_go(hub, cb, retried)
+-- 安全飞行封装：若因状态不足自动 Recovery 重试 1 次；若因战斗标记残留延迟 2.5s 自动重试最多 2 次
+local function safe_fly_go(hub, cb, retried, combat_retries)
+  combat_retries = combat_retries or 0
   XYJ.fly.go(hub, function(ok, reason)
     if not is_active() then return end
     local r_str = tostring(reason or "")
+    if not ok and r_str:find("战斗中", 1, true) and combat_retries < 2 then
+      local nxt = combat_retries + 1
+      XYJ.log("WARN", string.format("[Farm] 飞往 %s 遇战斗状态残留，2.5s 后自动重试起飞 (%d/2)...", hub, nxt))
+      set_timer("fly_combat_retry", 2.5, function()
+        if is_active() then safe_fly_go(hub, cb, retried, nxt) end
+      end)
+      return
+    end
     if not ok and not retried and (
       r_str:find("精神", 1, true) or r_str:find("气血", 1, true) or r_str:find("法力", 1, true)
       or r_str == "low_sen" or r_str == "low_kee" or r_str == "low_mana"
@@ -389,7 +403,7 @@ local function safe_fly_go(hub, cb, retried)
       XYJ.recovery.start(function()
         if not is_active() then return end
         Farm.state = "TRAVEL"
-        safe_fly_go(hub, cb, true)
+        safe_fly_go(hub, cb, true, combat_retries)
       end)
       return
     end
@@ -439,7 +453,7 @@ local function fly_and_walk(hub, walk_steps, cb)
   end)
 end
 
--- 顺序摸尸引擎：遇 busy 延迟 1.2s 重试（单条最多 4 次），实捡才登记至 loot_bag
+-- 顺序摸尸引擎：遇 busy 延迟 1.2s 重试（单条最多 4 次），兵器尸体未搜到时自动补检地面 get <id>，实捡才登记至 loot_bag
 local function step_loot()
   if not is_active() or Farm.state ~= "LOOT" then return end
   if Farm._loot_idx > #Farm._loot_queue then
@@ -451,13 +465,29 @@ local function step_loot()
   end
   local cur = Farm._loot_queue[Farm._loot_idx]
   Farm._loot_waiting = true
-  XYJ.sender.send("get " .. cur.id .. " from corpse")
-  set_timer("loot_step", 0.9, function()
-    if not is_active() or Farm.state ~= "LOOT" then return end
-    Farm._loot_waiting = false
-    Farm._loot_idx = Farm._loot_idx + 1
-    step_loot()
-  end)
+  if cur.ground_mode then
+    XYJ.sender.send("get " .. cur.id)
+    set_timer("loot_step", 0.7, function()
+      if not is_active() or Farm.state ~= "LOOT" then return end
+      Farm._loot_waiting = false
+      Farm._loot_idx = Farm._loot_idx + 1
+      step_loot()
+    end)
+  else
+    XYJ.sender.send("get " .. cur.id .. " from corpse")
+    set_timer("loot_step", 0.9, function()
+      if not is_active() or Farm.state ~= "LOOT" then return end
+      Farm._loot_waiting = false
+      if cur.is_sell and not cur.recorded and not cur.ground_tried then
+        cur.ground_tried = true
+        cur.ground_mode  = true
+        step_loot()
+        return
+      end
+      Farm._loot_idx = Farm._loot_idx + 1
+      step_loot()
+    end)
+  end
 end
 
 local function start_loot_sequence(loot_list, sell_list, done_fn)
@@ -842,11 +872,11 @@ function Farm.list()
     "\n<cyan>──────────────────────────【刷金片区与刷装代号】──────────────────────────<reset>",
     "  <yellow>■ 刷金片区 (#farm gold [片区] [loop [分钟]])<reset>",
     "    changan(秦安 1.11金) | putuo(普陀3怪 3.10金) | gao(高老庄2怪 2.02金)",
-    "    tianzhu(天竺国王 0.54金·需单刷) | huangfeng(黄风怪 10.02金·需定风丹+变蚊子单刷) | meishan(二郎 1.21金)",
+    "    tianzhu(天竺国王 0.54金·需单刷) | huangfeng(黄风怪 10.02金·需定风丹+变蚊子单刷) | meishan(集仙坡双将 0.34金)",
     "",
     "  <yellow>■ 定点刷穿戴装 (#farm gear <代号>)<reset>",
   }
-  local order = { "baiyang", "shoupi", "shoupi_low", "jiasha", "jinjia", "jinniu", "sanliang", "panlong", "wufeng", "qingfeng" }
+  local order = { "baiyang", "shoupi", "shoupi_low", "jiasha", "jinjia", "jinniu", "panlong", "wufeng", "qingfeng" }
   for _, k in ipairs(order) do
     local g = GEAR_TARGETS[k]
     table.insert(lines, string.format("    <white>%-12s<reset> %s  <dim_grey>← %s (建议≥%d万)<reset>",
