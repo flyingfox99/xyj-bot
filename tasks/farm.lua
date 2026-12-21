@@ -375,9 +375,31 @@ end
 
 local run_next_gold, leave_current_room, settle_in_changan, sell_next_loot, go_bank_and_deposit, finish_gold_round
 
+-- 安全飞行封装：若因气血/精神/法力不足导致起飞失败，自动 Recovery 后重试 1 次
+local function safe_fly_go(hub, cb, retried)
+  XYJ.fly.go(hub, function(ok, reason)
+    if not is_active() then return end
+    local r_str = tostring(reason or "")
+    if not ok and not retried and (
+      r_str:find("精神", 1, true) or r_str:find("气血", 1, true) or r_str:find("法力", 1, true)
+      or r_str == "low_sen" or r_str == "low_kee" or r_str == "low_mana"
+    ) then
+      XYJ.log("WARN", string.format("[Farm] 飞往 %s 前状态不足 (%s)，自动恢复满状态后重试起飞...", hub, r_str))
+      Farm.state = "RECOVER"
+      XYJ.recovery.start(function()
+        if not is_active() then return end
+        Farm.state = "TRAVEL"
+        safe_fly_go(hub, cb, true)
+      end)
+      return
+    end
+    cb(ok, reason)
+  end)
+end
+
 -- 通用随机落点归位封装：飞抵 hub 后若 fly_homing 中有该枢纽归位表，先归位至 anchor 再执行 walk
 local function fly_and_walk(hub, walk_steps, cb)
-  XYJ.fly.go(hub, function(ok, reason)
+  safe_fly_go(hub, function(ok, reason)
     if not is_active() then return end
     if not ok then
       cb(false, "飞行失败: " .. tostring(reason))
@@ -654,7 +676,7 @@ settle_in_changan = function()
     and string.format("[Farm] 飞回长安董记当铺变现 (%d 件战利品) 并存钱...", #Farm.loot_bag)
     or "[Farm] 飞回长安相记钱庄存入全部现金...")
 
-  XYJ.fly.go("changan", function(ok, reason)
+  safe_fly_go("changan", function(ok, reason)
     if not is_active() then return end
     if not ok then
       XYJ.log("WARN", "[Farm] 飞回长安失败：" .. tostring(reason))
@@ -803,7 +825,7 @@ function Farm.start_gear(code)
             if not is_active() then return end
             Farm.stats.gears = Farm.stats.gears + 1
             leave_current_room(function()
-              XYJ.fly.go("changan", function()
+              safe_fly_go("changan", function()
                 XYJ.log("OK", string.format("[Farm] 已击杀 %s 并拾取【%s】，已安全返回长安中心！", g.npc_name, g.label))
                 XYJ.runner.release("定点刷装完成")
               end)

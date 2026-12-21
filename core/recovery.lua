@@ -7,14 +7,17 @@ local Recovery = {
   watchdog_timer = nil,
   watchdog_hits  = 0,
   cfg = {
-    eff_heal_pct = 95,   -- 气血/精神上限低于95%则疗伤
-    kee_pct      = 0.85, -- 当前气血低于上限85%则 recover
-    sen_pct      = 0.85, -- 当前精神低于上限85%则 refresh
-    force_pct    = 0.85, -- 内力低于85%则打坐
-    mana_pct     = 0.85, -- 法力低于85%则冥思
-    dazuo_step   = 100,
-    mingsi_step  = 100,
-    watchdog_sec = 16,   -- 打坐/冥思超时看门狗（秒）
+    eff_heal_pct    = 95,   -- 气血/精神上限低于95%则疗伤
+    kee_pct         = 0.85, -- 当前气血低于上限85%则 recover
+    sen_pct         = 0.85, -- 当前精神低于上限85%则 refresh
+    force_start_pct = 0.80, -- 内力低于80%触发恢复
+    force_stop_pct  = 0.90, -- 恢复中须回满至>=90%才结束
+    mana_start_pct  = 0.80, -- 法力低于80%触发恢复
+    mana_stop_pct   = 0.90, -- 恢复中须回满至>=90%才结束
+    safe_margin_pct = 0.50, -- 打坐/冥思前及消耗后确保气血/精神 > 最大值50%
+    dazuo_step      = 100,
+    mingsi_step     = 100,
+    watchdog_sec    = 16,   -- 打坐/冥思超时看门狗（秒）
   },
 }
 
@@ -78,12 +81,14 @@ end
 function Recovery.needs_recovery()
   local d = XYJ.status.data
   if d.eff_kee <= 0 then return false end
+  local f_thr = Recovery.active and Recovery.cfg.force_stop_pct or Recovery.cfg.force_start_pct
+  local m_thr = Recovery.active and Recovery.cfg.mana_stop_pct  or Recovery.cfg.mana_start_pct
   if d.kee_eff_pct < Recovery.cfg.eff_heal_pct then return true, "heal_kee" end
   if d.sen_eff_pct < Recovery.cfg.eff_heal_pct then return true, "heal_sen" end
   if d.kee < d.eff_kee * Recovery.cfg.kee_pct then return true, "recover" end
   if d.sen < d.eff_sen * Recovery.cfg.sen_pct then return true, "refresh" end
-  if d.max_force > 0 and d.force < d.max_force * Recovery.cfg.force_pct then return true, "exercise" end
-  if d.max_mana  > 0 and d.mana  < d.max_mana  * Recovery.cfg.mana_pct  then return true, "meditate" end
+  if d.max_force > 0 and d.force < d.max_force * f_thr then return true, "exercise" end
+  if d.max_mana  > 0 and d.mana  < d.max_mana  * m_thr then return true, "meditate" end
   return false, "full"
 end
 
@@ -138,11 +143,35 @@ local function step(d)
       XYJ.sender.send("exercise 30")
     end
   elseif reason == "exercise" then
-    local amt = math.min(Recovery.cfg.dazuo_step, math.max(20, math.floor(d.kee * 0.5)))
-    XYJ.sender.send("exercise " .. amt)
+    -- 打坐前确保当前气血 > 最大气血的 50%，并保留 >50% 安全余量
+    local min_safe_kee = math.floor((d.max_kee or d.eff_kee or 0) * Recovery.cfg.safe_margin_pct)
+    local spare_kee = (d.kee or 0) - min_safe_kee
+    if spare_kee < 15 then
+      if (d.force or 0) >= 30 then
+        XYJ.sender.send("exert recover")
+        schedule_hp(1.2)
+      else
+        XYJ.sender.send("exercise 20")
+      end
+    else
+      local amt = math.min(Recovery.cfg.dazuo_step, math.max(10, spare_kee - 5))
+      XYJ.sender.send("exercise " .. amt)
+    end
   elseif reason == "meditate" then
-    local amt = math.min(Recovery.cfg.mingsi_step, math.max(20, math.floor(d.sen * 0.5)))
-    XYJ.sender.send("meditate " .. amt)
+    -- 冥思前确保当前精神 > 最大精神的 50%，并保留 >50% 安全余量
+    local min_safe_sen = math.floor((d.max_sen or d.eff_sen or 0) * Recovery.cfg.safe_margin_pct)
+    local spare_sen = (d.sen or 0) - min_safe_sen
+    if spare_sen < 15 then
+      if (d.force or 0) >= 30 then
+        XYJ.sender.send("exert refresh")
+        schedule_hp(1.2)
+      else
+        XYJ.sender.send("exercise 20")
+      end
+    else
+      local amt = math.min(Recovery.cfg.mingsi_step, math.max(10, spare_sen - 5))
+      XYJ.sender.send("meditate " .. amt)
+    end
   end
 end
 

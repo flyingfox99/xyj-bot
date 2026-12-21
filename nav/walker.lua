@@ -77,7 +77,9 @@ local function send_next_step()
   end
 
   j.pushing = false
+  j.awaiting_move = true
   j.timer = XYJ.reg_timer(tempTimer(5, function()
+    j.awaiting_move = false
     finish_job(false, string.format("第 %d 步 (%s) 超时未收到房间反馈", j.idx, step))
   end))
 
@@ -86,12 +88,14 @@ end
 
 local function on_room_exits(exits)
   Walker.last_exits = exits
-  -- 先推进已有步进任务，再广播事件，避免回调中新建的 walk 被本次出口误消费
+  -- 仅在真正发出移动步进且未处于清障状态时才推进 1 步，彻底杜绝清障/look 回显吞步
   local j = Walker.job
-  if j then
+  if j and not j.clearing_guard and j.awaiting_move then
+    j.awaiting_move = false
     j.idx = j.idx + 1
     j.retries = 0
     j.door_tried = false
+    j.killed_guards = {}
     send_next_step()
   end
   XYJ.events.emit("room:exits", exits)
@@ -114,7 +118,10 @@ end
   end
 
   if Walker.job then finish_job(false, "被新路径覆盖") end
-  Walker.job = { steps = steps, idx = 1, cb = cb, timer = nil, retries = 0, door_tried = false }
+  Walker.job = {
+    steps = steps, idx = 1, cb = cb, timer = nil,
+    retries = 0, door_tried = false, awaiting_move = false, clearing_guard = false,
+  }
   send_next_step()
 end
 
@@ -168,6 +175,7 @@ XYJ.reg_trigger(tempRegexTrigger("^你必须先把(.+)打开！$", function()
     return
   end
   j.door_tried = true
+  j.awaiting_move = false
   local dir = expand_dir(j.steps[j.idx])
   XYJ.log("INFO", string.format("[Walker] 遇到关闭的【%s】，自动执行 open %s", matches[2], dir))
   if j.timer then killTimer(j.timer) end
@@ -177,16 +185,19 @@ XYJ.reg_trigger(tempRegexTrigger("^你必须先把(.+)打开！$", function()
   end))
 end))
 
--- 忙碌时短延迟重试（最多 3 次）
-XYJ.reg_trigger(tempRegexTrigger("^你的动作还没有完成，不能移动。", function()
+-- 忙碌时原地延迟 1.5s 重发当前步（严禁递增 idx，最多重试 6 次）
+XYJ.reg_trigger(tempRegexTrigger("^(?:你的动作还没有完成，不能移动。|你现在正忙着呢|你正忙着呢)", function()
   local j = Walker.job
-  if not j then return end
+  if not j or j.clearing_guard or not j.awaiting_move then return end
+  j.awaiting_move = false
   j.retries = j.retries + 1
-  if j.retries > 3 then
-    finish_job(false, "连续忙碌超过 3 次")
+  if j.retries > 6 then
+    finish_job(false, "连续忙碌超过 6 次")
     return
   end
   if j.timer then killTimer(j.timer) end
+  XYJ.log("INFO", string.format("[Walker] 移动遇到 busy，1.5s 后原地重发第 %d 步 (%s) [%d/6]",
+    j.idx, tostring(j.steps[j.idx]), j.retries))
   j.timer = XYJ.reg_timer(tempTimer(1.5, function()
     if Walker.job == j then send_next_step() end
   end))
@@ -291,8 +302,9 @@ XYJ.reg_trigger(tempRegexTrigger("^(.+)$", function()
     return
   end
 
-  -- 战力压制通过：暂停走步超时，转交战斗引擎清障，击杀后自动续走当前步
+  -- 战力压制通过：暂停走步超时，转交战斗引擎清障，击杀后延迟 1.5s 避开战斗 busy 再续走当前步
   j.clearing_guard = true
+  j.awaiting_move = false
   if j.timer then killTimer(j.timer) end
   XYJ.log("OK", string.format("[Walker] 战力评估通过！自动清理把守 NPC【%s(%s)】后继续通行", target_guard.name, target_guard.id))
 
@@ -301,8 +313,9 @@ XYJ.reg_trigger(tempRegexTrigger("^(.+)$", function()
     j.clearing_guard = false
     if ok then
       j.killed_guards[target_guard.id] = true
-      XYJ.log("OK", "[Walker] 守卫已清除，继续通行...")
-      j.timer = XYJ.reg_timer(tempTimer(0.8, function()
+      j.retries = 0
+      XYJ.log("OK", "[Walker] 守卫已清除，等待 1.5s 待战斗 busy 消退后继续通行...")
+      j.timer = XYJ.reg_timer(tempTimer(1.5, function()
         if Walker.job == j then send_next_step() end
       end))
     else
