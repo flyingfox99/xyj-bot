@@ -26,8 +26,21 @@ local Farm = {
   stats            = { rounds = 0, killed = 0, sold = 0, gears = 0 },
 }
 
--- ======================== 6 大安全刷金片区（10 只肥羊，不含任何师父与任务 NPC） ========================
--- 同一片区内按最优顺序排列，支持 direct_from[上一个target.key] 顺路串联步进
+-- ======================== 7 大安全刷金片区（不含任何师父与任务 NPC） ========================
+-- 同一片区内按最优顺序排列，支持 from_prev[上一个target.key] 顺路串联步进
+local SEA_ENTRY_WALK = {
+  "south", "south", "south", "south", "south", "south", "south", "south",
+  "south", "south", "south", "south", "south", "south", "south", "south",
+  "east", "east", "east", "dive",
+}
+
+local function concat_steps(a, b)
+  local res = {}
+  for _, v in ipairs(a) do table.insert(res, v) end
+  for _, v in ipairs(b) do table.insert(res, v) end
+  return res
+end
+
 local GOLD_ZONES = {
   {
     key         = "changan",
@@ -203,6 +216,52 @@ local GOLD_ZONES = {
         leave_walk = {}, -- /d/meishan/jixian outdoors
         loot       = { "gold", "silver", "huangtong chanzhang" },
         sell_ids   = { "huangtong chanzhang" },
+      },
+    },
+  },
+  {
+    key         = "sea",
+    label       = "东海龙宫片区",
+    hub         = "changan",
+    skip_family = "东海龙宫",
+    targets     = {
+      {
+        key        = "long_biaodi",
+        name       = "龙表弟",
+        id         = "long biaodi",
+        min_exp    = 130000,
+        est_gold   = 1.01,
+        walk       = concat_steps(SEA_ENTRY_WALK, { "east", "east", "northeast", "east", "east", "northeast", "northeast", "east" }),
+        leave_walk = { "west", "southwest", "southwest", "southeast", "southeast" }, -- 退至 /d/sea/girl2 (outdoors)
+        loot       = { "gold", "silver" },
+        sell_ids   = {},
+      },
+      {
+        key        = "gui_badou",
+        name       = "龟八斗",
+        id         = "gui badou",
+        min_exp    = 200000,
+        est_gold   = 1.01,
+        walk       = concat_steps(SEA_ENTRY_WALK, { "east", "east", "northeast", "east", "east", "eastup", "east", "south" }),
+        from_prev  = { long_biaodi = { "west", "southwest", "southwest", "eastup", "east", "south" } },
+        leave_walk = { "north", "west", "westdown", "southeast", "southeast" }, -- 退至 /d/sea/girl2 (outdoors)
+        loot       = { "gold", "silver" },
+        sell_ids   = {},
+      },
+      {
+        key        = "long_po",
+        name       = "龙婆",
+        id         = "long po",
+        min_exp    = 130000,
+        est_gold   = 1.10,
+        walk       = concat_steps(SEA_ENTRY_WALK, { "east", "east", "northeast", "east", "east", "eastup", "east", "east", "eastup", "eastup", "east" }),
+        from_prev  = {
+          gui_badou   = { "north", "east", "eastup", "eastup", "east" },
+          long_biaodi = { "west", "southwest", "southwest", "eastup", "east", "east", "eastup", "eastup", "east" },
+        },
+        leave_walk = { "west", "westdown", "westdown", "west", "west", "westdown", "southeast", "southeast" }, -- 退至 /d/sea/girl2 (outdoors)
+        loot       = { "gold", "silver", "jinhua pao" },
+        sell_ids   = { "jinhua pao" },
       },
     },
   },
@@ -607,8 +666,16 @@ run_next_gold = function()
       fly_and_walk(z.hub, t.walk, function(ok2, r2)
         if not is_active() then return end
         if not ok2 then
-          XYJ.log("WARN", "[Farm] 前往目标受阻：" .. tostring(r2) .. "，跳过")
-          Farm.plan_idx = Farm.plan_idx + 1
+          local err_s = tostring(r2 or "")
+          if err_s:find("避水咒", 1, true) then
+            XYJ.log("WARN", "[Farm] 未携带避水咒，跳过东海龙宫片区，继续后续片区！")
+            while Farm.plan_idx <= #Farm.plan_queue and Farm.plan_queue[Farm.plan_idx].zone.key == z.key do
+              Farm.plan_idx = Farm.plan_idx + 1
+            end
+          else
+            XYJ.log("WARN", "[Farm] 前往目标受阻：" .. err_s .. "，跳过")
+            Farm.plan_idx = Farm.plan_idx + 1
+          end
           run_next_gold()
           return
         end
@@ -871,8 +938,8 @@ function Farm.list()
   local lines = {
     "\n<cyan>──────────────────────────【刷金片区与刷装代号】──────────────────────────<reset>",
     "  <yellow>■ 刷金片区 (#farm gold [片区] [loop [分钟]])<reset>",
-    "    changan(秦安 1.11金) | putuo(普陀3怪 3.10金) | gao(高老庄2怪 2.02金)",
-    "    tianzhu(天竺国王 0.54金·需单刷) | huangfeng(黄风怪 10.02金·需定风丹+变蚊子单刷) | meishan(集仙坡双将 0.34金)",
+    "    changan(秦安 1.11金) | putuo(普陀3怪 3.10金) | gao(高老庄2怪 2.02金) | sea(东海龙宫3怪 3.12金·需避水咒)",
+    "    meishan(集仙坡双将 0.34金) | tianzhu(天竺国王 0.54金·单刷) | huangfeng(黄风怪 10.02金·单刷)",
     "",
     "  <yellow>■ 定点刷穿戴装 (#farm gear <代号>)<reset>",
   }
