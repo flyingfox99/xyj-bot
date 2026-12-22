@@ -187,8 +187,14 @@ Regions.data = {
   ["毛颖山"]   = { hub = "maoying" },
 }
 
+local REGION_ALIASES = {
+  ["陈家庄"] = "通天河",
+  ["玉华府"] = "玉华县",
+}
+
 function Regions.get(name)
-  return Regions.data[name]
+  if not name then return nil end
+  return Regions.data[name] or Regions.data[REGION_ALIASES[name]]
 end
 
 -- 查找某区域的随机落点归位配置

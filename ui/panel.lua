@@ -291,13 +291,22 @@ local function build_task_html()
     line3_lbl, line3_val = "标识", (m.target and m.target.id) or "-"
     foot_txt = string.format("本次已杀：%d  |  耗时：%s", (m.stats and m.stats.killed) or 0, dur_str)
   elseif mod_name == "mp" then
-    badge = "#c084fc"
     local mp = XYJ.menpai or {}
-    title = "门派灭妖 · " .. tostring(mp.state or "-")
-    line1_lbl, line1_val = "区域", (mp.target and mp.target.region) or "-"
-    line2_lbl, line2_val = "目标", (mp.target and mp.target.name) or "-"
-    line3_lbl, line3_val = "标识", (mp.target and mp.target.id) or "-"
-    foot_txt = string.format("本次完成：%d  |  耗时：%s", (mp.stats and mp.stats.killed) or 0, dur_str)
+    if mp.state == "WAIT_MANUAL" then
+      badge = "#fbbf24"
+      title = "门派灭妖 · 等待人工寻怪"
+      line1_lbl, line1_val = "区域", (mp.target and mp.target.region) or "-"
+      line2_lbl, line2_val = "目标", mp.target and string.format("%s (%s)", mp.target.name or "-", mp.target.id or "-") or "-"
+      line3_lbl, line3_val = "提示", "手动找到/击杀后自动接管续跑"
+      foot_txt = string.format("完成：%d · #stop 取消 | %s", (mp.stats and mp.stats.killed) or 0, dur_str)
+    else
+      badge = "#c084fc"
+      title = "门派灭妖 · " .. tostring(mp.state or "-")
+      line1_lbl, line1_val = "区域", (mp.target and mp.target.region) or "-"
+      line2_lbl, line2_val = "目标", (mp.target and mp.target.name) or "-"
+      line3_lbl, line3_val = "标识", (mp.target and mp.target.id) or "-"
+      foot_txt = string.format("本次完成：%d  |  耗时：%s", (mp.stats and mp.stats.killed) or 0, dur_str)
+    end
   elseif mod_name == "rulai" then
     badge = "#facc15"
     local r = XYJ.rulai or {}

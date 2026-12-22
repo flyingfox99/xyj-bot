@@ -1,13 +1,14 @@
 -- ~/xyj-bot/tasks/menpai.lua
 -- 门派灭妖模块（#mp，全面适配经典 9 大门派，支持自动步出室外起飞与随机落点归位）
 local Menpai = {
-  state        = "IDLE", -- IDLE / TO_NPC / ASKING / LEAVE_NPC / TO_REGION / SEARCH / FIGHT / RECOVER / WAIT_CD / CANCELING
+  state        = "IDLE", -- IDLE / TO_NPC / ASKING / LEAVE_NPC / TO_REGION / SEARCH / WAIT_MANUAL / FIGHT / RECOVER / WAIT_CD / CANCELING
   sect_key     = nil,    -- "wzg" | "fc" | "moon" | "putuo" | "ghost" | "dragon" | "wdd" | "xs" | "jjf"
   loop_mode    = false,
   at_npc       = false,
   target       = nil,    -- { name = "...", id = "...", region = "..." }
   timers       = {},
   search_steps = 0,
+  search_pass  = 0,
   last_dir     = nil,
   stats        = { killed = 0, canceled = 0 },
   cfg = {
@@ -176,7 +177,50 @@ local function shutdown(reason)
     s and s.label or "门派灭妖", Menpai.stats.killed, Menpai.stats.canceled, tostring(reason or "done")))
 end
 
-local goto_npc, ask_quest, goto_region, start_search, engage_target, enter_recover
+local goto_npc, ask_quest, goto_region, start_search, enter_wait_manual, engage_target, enter_recover
+
+-- 起飞状态自愈重试（最多 2 次）：覆盖 low_sen / low_kee / low_mana / busy / 战斗中
+local function safe_fly_go(hub, on_done, attempt)
+  attempt = attempt or 0
+  if not is_active() then return end
+
+  XYJ.fly.go(hub, function(ok, reason)
+    if not is_active() then return end
+    if ok then
+      on_done(true, reason)
+      return
+    end
+
+    local r = tostring(reason or "")
+    if attempt < 2 then
+      if r:find("low_sen", 1, true) or r:find("精神", 1, true) then
+        XYJ.log("INFO", string.format("[MP] 起飞精神不足，瞬发 exert refresh 并于 1.0s 后重试 (%d/2)", attempt + 1))
+        XYJ.sender.send("exert refresh")
+        set_timer("fly_retry", 1.0, function() safe_fly_go(hub, on_done, attempt + 1) end)
+        return
+      elseif r:find("low_kee", 1, true) or r:find("气血", 1, true) then
+        XYJ.log("INFO", string.format("[MP] 起飞气血不足，瞬发 exert recover 并于 1.0s 后重试 (%d/2)", attempt + 1))
+        XYJ.sender.send("exert recover")
+        set_timer("fly_retry", 1.0, function() safe_fly_go(hub, on_done, attempt + 1) end)
+        return
+      elseif r:find("low_mana", 1, true) or r:find("法力", 1, true) then
+        XYJ.log("INFO", string.format("[MP] 起飞法力不足，快速补法力后重试 (%d/2)", attempt + 1))
+        if XYJ.recovery then
+          XYJ.recovery.start(function()
+            if is_active() then safe_fly_go(hub, on_done, attempt + 1) end
+          end)
+          return
+        end
+      elseif r:find("busy", 1, true) or r:find("战斗", 1, true) or r:find("忙", 1, true) then
+        XYJ.log("INFO", string.format("[MP] 起飞遇忙乱/战斗残留，2.0s 后重试 (%d/2)", attempt + 1))
+        set_timer("fly_retry", 2.0, function() safe_fly_go(hub, on_done, attempt + 1) end)
+        return
+      end
+    end
+
+    on_done(false, reason)
+  end)
+end
 
 goto_npc = function(after_fn)
   local s = SECTS[Menpai.sect_key]
@@ -207,7 +251,7 @@ goto_npc = function(after_fn)
   end
 
   XYJ.log("INFO", string.format("[MP] 前往 %s 处 (fly %s)...", s.label, s.hub))
-  XYJ.fly.go(s.hub, function(ok, reason)
+  safe_fly_go(s.hub, function(ok, reason)
     if not is_active() then return end
     if not ok then
       XYJ.log("WARN", "[MP] 飞往师门失败：" .. tostring(reason))
@@ -241,30 +285,31 @@ goto_region = function()
   if not t or not is_active() then return end
   clear_timers()
 
+  local mp_route = XYJ.mp_routes and XYJ.mp_routes[t.region] or nil
   local reg = XYJ.regions and XYJ.regions.get(t.region) or nil
-  if not reg or not reg.hub then
-    Menpai.state = "SEARCH"
-    XYJ.log("WARN", string.format("[MP] 目标区域【%s】无直飞枢纽！请手动前往（遇 %s 自动开打）", t.region, t.id))
+  local hub = (mp_route and mp_route.hub) or (reg and reg.hub) or nil
+  if not hub then
+    enter_wait_manual("目标区域无直飞枢纽")
     return
   end
 
   local function do_fly_to_region()
     if not is_active() then return end
     Menpai.state = "TO_REGION"
-    XYJ.log("INFO", string.format("[MP] 目标【%s(%s)】位于【%s】-> fly %s", t.name, t.id, t.region, reg.hub))
+    XYJ.log("INFO", string.format("[MP] 目标【%s(%s)】位于【%s】-> fly %s", t.name, t.id, t.region, hub))
 
-    XYJ.fly.go(reg.hub, function(ok, reason)
+    safe_fly_go(hub, function(ok, reason)
       if not is_active() then return end
       if not ok then
-        XYJ.log("WARN", "[MP] 从师门起飞失败 (" .. tostring(reason) .. ")，请走出室外后手动 #mp 或继续寻怪")
-        XYJ.runner.release("起飞失败")
+        XYJ.log("WARN", "[MP] 从师门起飞失败 (" .. tostring(reason) .. ")，切入人工接管")
+        enter_wait_manual("起飞失败: " .. tostring(reason))
         return
       end
-      if reg.entry and #reg.entry > 0 then
+      if not mp_route and reg and reg.entry and #reg.entry > 0 then
         XYJ.walker.walk(reg.entry, function(ok2, r2)
           if not is_active() then return end
           if not ok2 then
-            XYJ.log("WARN", "[MP] 进区路径受阻：" .. tostring(r2))
+            enter_wait_manual("进区路径受阻: " .. tostring(r2))
             return
           end
           if Menpai.state == "TO_REGION" then start_search() end
@@ -295,39 +340,104 @@ goto_region = function()
   end
 end
 
+enter_wait_manual = function(reason)
+  if not is_active() or not Menpai.target then return end
+  clear_timers()
+  if XYJ.walker then XYJ.walker.stop() end
+  Menpai.state = "WAIT_MANUAL"
+  local t = Menpai.target
+  XYJ.log("WARN", string.format("[MP] %s -> 切入【等待人工寻怪】保活态：目标 %s(%s) @ %s",
+    tostring(reason or "巡逻未遇目标"), t.name, t.id, t.region))
+  XYJ.log("INFO", "[MP] 请手动寻找目标：进房遇怪自动开杀，手动击杀后自动恢复续跑（#stop 或 #mp cancel 可取消）")
+  if XYJ.ui and XYJ.ui.refresh then XYJ.ui.refresh() end
+end
+
 start_search = function()
   if not is_active() or not Menpai.target then return end
   clear_timers()
   Menpai.state = "SEARCH"
   Menpai.search_steps = 0
+  Menpai.search_pass  = 1
   Menpai.last_dir = nil
 
-  -- 优先使用统一巡逻入口（自动处理随机落点归位 + 锚点安全 DFS 巡逻）
-  if XYJ.regions and XYJ.regions.start_patrol(Menpai.target.region, function(ok, reason)
-    if not is_active() or Menpai.state ~= "SEARCH" then return end
-    if ok then
-      XYJ.log("WARN", string.format("[MP] 已巡逻完【%s】未见 %s，请手动寻找或 #mp cancel",
-        Menpai.target.region, Menpai.target.id))
-    else
-      XYJ.log("WARN", "[MP] 巡逻中断 (" .. tostring(reason) .. ")，保持遇怪侦测")
+  local t = Menpai.target
+  local route = XYJ.mp_routes and XYJ.mp_routes[t.region] or nil
+
+  -- 1. 优先走门派灭妖专属全覆盖路由表 mp_routes.lua（支持随机落点归位 + 双轮折返复扫）
+  if route and route.patrol and #route.patrol > 0 then
+    local function run_pass2()
+      if not is_active() or Menpai.state ~= "SEARCH" then return end
+      if route.reverse and #route.reverse > 0 then
+        Menpai.search_pass = 2
+        XYJ.log("INFO", string.format("[MP] 第 1 轮未见 %s，启动第 2 轮逆向折返复扫（%d 步）...",
+          t.id, #route.reverse))
+        XYJ.walker.walk(route.reverse, function(ok2, r2)
+          if not is_active() or Menpai.state ~= "SEARCH" then return end
+          if ok2 then
+            enter_wait_manual("双轮全覆盖巡逻均未遇目标")
+          else
+            enter_wait_manual("第 2 轮折返巡逻中断: " .. tostring(r2))
+          end
+        end)
+      else
+        enter_wait_manual("第 1 轮巡逻未遇目标")
+      end
     end
+
+    local function run_pass1()
+      if not is_active() or Menpai.state ~= "SEARCH" then return end
+      XYJ.log("INFO", string.format("[MP] 启动【%s】全覆盖第 1 轮巡逻（%d 步）...", t.region, #route.patrol))
+      XYJ.walker.walk(route.patrol, function(ok1, r1)
+        if not is_active() or Menpai.state ~= "SEARCH" then return end
+        if ok1 then
+          run_pass2()
+        else
+          enter_wait_manual("第 1 轮巡逻中断: " .. tostring(r1))
+        end
+      end)
+    end
+
+    local hm = XYJ.fly_homing and (XYJ.fly_homing[route.hub] or XYJ.fly_homing[t.region]) or nil
+    local cur_room = XYJ.walker and XYJ.walker.last_room or nil
+    local home_steps = (hm and hm.homing and cur_room) and (hm.homing[cur_room] or hm.homing[cur_room .. ".c"]) or nil
+    if home_steps and #home_steps > 0 then
+      XYJ.log("INFO", string.format("[MP] 【%s】检测到随机落点 %s，先归位（%d 步）再全覆盖巡逻",
+        t.region, cur_room, #home_steps))
+      XYJ.walker.walk(home_steps, function(okh, rh)
+        if not is_active() or Menpai.state ~= "SEARCH" then return end
+        if not okh then
+          enter_wait_manual("归位受阻: " .. tostring(rh))
+          return
+        end
+        run_pass1()
+      end)
+    else
+      run_pass1()
+    end
+    return
+  end
+
+  -- 2. 次选统一区域巡逻入口
+  if XYJ.regions and XYJ.regions.start_patrol(t.region, function(ok, reason)
+    if not is_active() or Menpai.state ~= "SEARCH" then return end
+    enter_wait_manual(ok and "区域巡逻未遇目标" or ("巡逻中断: " .. tostring(reason)))
   end) then
     return
   end
 
-  -- 兜底防回头搜索
+  -- 3. 兜底防回头搜索
   local empty_exits = 0
   local function step()
     if Menpai.state ~= "SEARCH" then return end
     if Menpai.search_steps >= Menpai.cfg.max_search_steps then
-      XYJ.log("WARN", "[MP] 搜寻步数达上限，暂停漫步，请人工接管")
+      enter_wait_manual("漫步搜寻达上限")
       return
     end
     local exits = XYJ.walker and XYJ.walker.last_exits or {}
     if #exits == 0 then
       empty_exits = empty_exits + 1
       if empty_exits >= 2 then
-        XYJ.log("WARN", "[MP] 当前房间无出口，已熔断停步")
+        enter_wait_manual("当前房间无出口")
         return
       end
       XYJ.sender.send("look")
@@ -444,8 +554,8 @@ end
 
 -- ======================== 精确触发器 ========================
 
--- 1. 门派灭妖派发（唯一特征：<玩家id>'s <原id>）
-XYJ.reg_trigger(tempRegexTrigger("([^：:\\s]+)\\(([A-Za-z0-9_]+'s [A-Za-z0-9_ -]+)\\)在(.+)一带(?:扰乱|护法)。", function()
+-- 1. 门派灭妖派发（唯一特征：<玩家id>'s <原id>，兼容仙/妖全部 6 种 mieyao.c 句式）
+XYJ.reg_trigger(tempRegexTrigger("([^：:\\s]+)\\(([A-Za-z0-9_]+'s [A-Za-z0-9_ -]+)\\)在(.+?)(?:一带(?:扰乱|护法)|居然在一带积德行善|替.+救济贫民)", function()
   if not is_active() then return end
   clear_timers()
   Menpai.spawn_fail_retries = 0
@@ -513,12 +623,15 @@ XYJ.reg_trigger(tempRegexTrigger("没用的东西！", function()
   end
 end))
 
--- 4. 房间物件栏侦测目标（兼容 <玩家id>'s <原id>）
+-- 4. 房间物件栏侦测目标（兼容 <玩家id>'s <原id>，含 WAIT_MANUAL 人工遇怪自动接管）
 XYJ.reg_trigger(tempRegexTrigger("^  .+\\(([A-Za-z0-9_ '-]+)\\)", function()
   if not is_active() or not Menpai.target then return end
-  if Menpai.state ~= "SEARCH" and Menpai.state ~= "TO_REGION" then return end
+  if Menpai.state ~= "SEARCH" and Menpai.state ~= "TO_REGION" and Menpai.state ~= "WAIT_MANUAL" then return end
   local seen_id = matches[2]:lower():gsub("^%s+", ""):gsub("%s+$", "")
   if seen_id == Menpai.target.id then
+    if Menpai.state == "WAIT_MANUAL" then
+      XYJ.log("OK", string.format("[MP] 人工寻怪命中目标 %s(%s)，自动接管开杀！", Menpai.target.name, Menpai.target.id))
+    end
     engage_target()
   end
 end))
