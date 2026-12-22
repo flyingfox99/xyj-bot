@@ -7,6 +7,8 @@ local Walker = {
   auto_clear_guard = true, -- 行走遇可击杀把守 NPC 时，先做 Threat 战力评估，稳杀则自动清障
 }
 
+local MAX_GUARDS_PER_STEP = 4
+
 local DIR_EXPAND = {
   n = "north", s = "south", e = "east", w = "west",
   u = "up", d = "down",
@@ -96,6 +98,7 @@ local function on_room_exits(exits)
     j.retries = 0
     j.door_tried = false
     j.killed_guards = {}
+    j.guard_kills = 0
     send_next_step()
   end
   XYJ.events.emit("room:exits", exits)
@@ -121,6 +124,7 @@ end
   Walker.job = {
     steps = steps, idx = 1, cb = cb, timer = nil,
     retries = 0, door_tried = false, awaiting_move = false, clearing_guard = false,
+    killed_guards = {}, guard_kills = 0,
   }
   send_next_step()
 end
@@ -256,12 +260,13 @@ XYJ.reg_trigger(tempRegexTrigger("^(.+)$", function()
   end
 
   local j = Walker.job
-  if not j or j.clearing_guard or not XYJ.obstacles then return end
+  if not j or j.clearing_guard or not j.awaiting_move or not XYJ.obstacles then return end
 
   -- A. 纯交互机关（如乌鸦先生 answer 0）
   local inter = XYJ.obstacles.match_interactive(line)
   if inter and not j.inter_tried then
     j.inter_tried = true
+    j.awaiting_move = false
     if j.timer then killTimer(j.timer) end
     XYJ.log("INFO", string.format("[Walker] 命中机关【%s】，自动执行: %s", inter.desc, inter.cmd))
     XYJ.sender.send(inter.cmd)
@@ -274,17 +279,27 @@ XYJ.reg_trigger(tempRegexTrigger("^(.+)$", function()
     return
   end
 
-  -- B. 把守 NPC 拦路 -> 战力评估 -> 稳杀则清障，打不过则安全中止
+  -- B. 把守 NPC 拦路 -> 战力评估 -> 稳杀则清障（支持同一步骤连续清理多名同名/异名守卫，上限 MAX_GUARDS_PER_STEP 名）
   local guards = XYJ.obstacles.match_guards(line)
   if #guards == 0 then return end
 
-  -- 挑出本步尚未击杀的下一个守卫
+  j.guard_kills = j.guard_kills or 0
+  if j.guard_kills >= MAX_GUARDS_PER_STEP then
+    j.awaiting_move = false
+    finish_job(false, string.format("第 %d 步 (%s) 连续清理守卫已达上限(%d名)仍无法通行",
+      j.idx, tostring(j.steps[j.idx]), MAX_GUARDS_PER_STEP))
+    return
+  end
+
+  -- 优先选择尚未击杀的守卫；若命中列表中的守卫 ID 均已击杀过（如同房存在多名同名同 ID 守卫），则按击杀次数最少者继续清理
   j.killed_guards = j.killed_guards or {}
   local target_guard = nil
+  local min_kills = nil
   for _, g in ipairs(guards) do
-    if not j.killed_guards[g.id] then
+    local cnt = j.killed_guards[g.id] or 0
+    if not target_guard or cnt < min_kills then
       target_guard = g
-      break
+      min_kills = cnt
     end
   end
   if not target_guard then return end
@@ -302,19 +317,23 @@ XYJ.reg_trigger(tempRegexTrigger("^(.+)$", function()
     return
   end
 
-  -- 战力压制通过：暂停走步超时，转交战斗引擎清障，击杀后延迟 1.5s 避开战斗 busy 再续走当前步
+  -- 战力压制通过：暂停走步超时，转交战斗引擎清障，击杀后延迟 1.5s 避开战斗 busy 再重发当前步（重置超时与拦路检测）
   j.clearing_guard = true
   j.awaiting_move = false
   if j.timer then killTimer(j.timer) end
-  XYJ.log("OK", string.format("[Walker] 战力评估通过！自动清理把守 NPC【%s(%s)】后继续通行", target_guard.name, target_guard.id))
+  XYJ.log("OK", string.format("[Walker] 战力评估通过！自动清理把守 NPC【%s(%s)】(%d/%d)后继续通行",
+    target_guard.name, target_guard.id, j.guard_kills + 1, MAX_GUARDS_PER_STEP))
 
   XYJ.combat.engage(target_guard.id, { kill_mode = true, follow = false }, function(ok, reason)
     if Walker.job ~= j then return end
     j.clearing_guard = false
     if ok then
-      j.killed_guards[target_guard.id] = true
+      j.guard_kills = (j.guard_kills or 0) + 1
+      j.killed_guards[target_guard.id] = (j.killed_guards[target_guard.id] or 0) + 1
       j.retries = 0
-      XYJ.log("OK", "[Walker] 守卫已清除，等待 1.5s 待战斗 busy 消退后继续通行...")
+      if j.timer then killTimer(j.timer) end
+      XYJ.log("OK", string.format("[Walker] 守卫【%s】已清除(%d/%d)，等待 1.5s 待战斗 busy 消退后重发当前步...",
+        target_guard.name, j.guard_kills, MAX_GUARDS_PER_STEP))
       j.timer = XYJ.reg_timer(tempTimer(1.5, function()
         if Walker.job == j then send_next_step() end
       end))
