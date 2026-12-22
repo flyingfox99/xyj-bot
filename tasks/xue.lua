@@ -143,6 +143,50 @@ end
 
 local goto_xue, ask_quest, goto_region, start_search, enter_wait_manual, engage_target, do_cut_head, start_weapon_swap_cut, restore_main_weapon, deliver_head, enter_recover
 
+-- 安全起飞封装：遇精神/气血/法力不足或忙乱/战斗残留自动瞬回并重试（最多 2 次），防携头交差中断
+local function safe_fly_go(dest, cb, retries)
+  retries = retries or 0
+  XYJ.fly.go(dest, function(ok, reason)
+    if not is_active() then return end
+    if ok then
+      cb(true, reason)
+      return
+    end
+    local r = tostring(reason or "")
+    if retries < 2 then
+      local nxt = retries + 1
+      if r == "low_sen" or r:find("精神", 1, true) then
+        XYJ.log("WARN", string.format("[Xue] 飞往 %s 精神不足 (%s)，立即 exert refresh + hp，1.0s 后重试 (%d/2)...", dest, r, nxt))
+        XYJ.sender.send_batch({ "exert refresh", "hp" })
+        set_timer("fly_retry", 1.0, function()
+          if is_active() then safe_fly_go(dest, cb, nxt) end
+        end)
+        return
+      elseif r == "low_kee" or r:find("气血", 1, true) then
+        XYJ.log("WARN", string.format("[Xue] 飞往 %s 气血不足 (%s)，立即 exert recover + hp，1.0s 后重试 (%d/2)...", dest, r, nxt))
+        XYJ.sender.send_batch({ "exert recover", "hp" })
+        set_timer("fly_retry", 1.0, function()
+          if is_active() then safe_fly_go(dest, cb, nxt) end
+        end)
+        return
+      elseif r == "low_mana" or r:find("法力", 1, true) then
+        XYJ.log("WARN", string.format("[Xue] 飞往 %s 法力不足 (%s)，启动 Recovery 补法力后重试 (%d/2)...", dest, r, nxt))
+        XYJ.recovery.start(function()
+          if is_active() then safe_fly_go(dest, cb, nxt) end
+        end)
+        return
+      elseif r:find("busy", 1, true) or r:find("忙", 1, true) or r:find("战斗中", 1, true) then
+        XYJ.log("WARN", string.format("[Xue] 飞往 %s 遇状态残留 (%s)，2.0s 后自动重试 (%d/2)...", dest, r, nxt))
+        set_timer("fly_retry", 2.0, function()
+          if is_active() then safe_fly_go(dest, cb, nxt) end
+        end)
+        return
+      end
+    end
+    cb(false, reason)
+  end)
+end
+
 restore_main_weapon = function()
   if not Xue.swap.swapped then return false end
   Xue.swap.swapped = false
@@ -218,7 +262,7 @@ goto_xue = function(after_fn)
   Xue.state = "TO_NPC"
   XYJ.log("INFO", "[Xue] 前往长安皇宫大门薛仁贵处 (fly changan -> north x4)...")
 
-  XYJ.fly.go("changan", function(ok, reason)
+  safe_fly_go("changan", function(ok, reason)
     if not is_active() then return end
     if not ok then
       XYJ.log("WARN", "[Xue] 飞往长安失败：" .. tostring(reason))
@@ -271,7 +315,7 @@ goto_region = function()
   XYJ.log("INFO", string.format("[Xue] 目标【%s(%s)】位于【%s】-> fly %s%s",
     t.name, t.id, t.region, reg.hub, is_xue_route and " (专属全覆盖表)" or ""))
 
-  XYJ.fly.go(reg.hub, function(ok, reason)
+  safe_fly_go(reg.hub, function(ok, reason)
     if not is_active() then return end
     if not ok then
       XYJ.log("WARN", "[Xue] 飞往目标区域失败：" .. tostring(reason))
