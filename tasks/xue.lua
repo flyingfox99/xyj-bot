@@ -10,6 +10,7 @@ local Xue = {
   search_steps       = 0,
   last_dir           = nil,
   spawn_fail_retries = 0,
+  swap               = { scanning = false, swapped = false, main_weapon = nil, cut_weapon = nil, tried = false },
   stats              = { done = 0, failed = 0 },
   cfg = {
     max_search_steps = 45,
@@ -89,8 +90,46 @@ local function resolve_region(raw_name)
   return raw_name, nil, false
 end
 
+local function reset_swap()
+  Xue.swap = { scanning = false, swapped = false, main_weapon = nil, cut_weapon = nil, tried = false }
+end
+
+local ARMOR_CN_WORDS = {
+  "靴", "甲", "袍", "衣", "裙", "带", "盔", "冠", "巾", "帽",
+  "盾", "链", "戒", "镯", "腕", "披风", "斗篷", "护", "脖", "鞋", "履",
+}
+local WEAPON_EN_WORDS = {
+  "bang", "stick", "gun", "spear", "qiang", "staff", "zhang", "whip", "bian",
+  "axe", "fu", "fork", "cha", "hammer", "chui", "mace", "sword", "baojian",
+  "jian", "blade", "dao", "dagger", "rake", "pa", "halberd", "ji",
+}
+local WEAPON_CN_WORDS = {
+  "棒", "棍", "枪", "杖", "鞭", "斧", "叉", "锤", "锏", "剑", "刀", "匕", "耙", "戟",
+}
+local CUT_EN_WORDS = { "sword", "baojian", "blade", "dagger" }
+local CUT_CN_WORDS = { "剑", "刀", "匕" }
+
+local function contains_any(str, list)
+  if type(str) ~= "string" or str == "" then return false end
+  for _, w in ipairs(list) do
+    if str:find(w, 1, true) then return true end
+  end
+  return false
+end
+
+local function is_cut_weapon(cn, id)
+  if contains_any(cn, ARMOR_CN_WORDS) then return false end
+  return contains_any(cn, CUT_CN_WORDS) or contains_any(id, CUT_EN_WORDS)
+end
+
+local function is_main_weapon(cn, id)
+  if contains_any(cn, ARMOR_CN_WORDS) then return false end
+  return contains_any(cn, WEAPON_CN_WORDS) or contains_any(id, WEAPON_EN_WORDS)
+end
+
 local function shutdown(reason)
   clear_timers()
+  reset_swap()
   Xue.state     = "IDLE"
   Xue.loop_mode = false
   Xue.at_npc    = false
@@ -102,7 +141,58 @@ local function shutdown(reason)
     Xue.stats.done, Xue.stats.failed, tostring(reason or "done")))
 end
 
-local goto_xue, ask_quest, goto_region, start_search, enter_wait_manual, engage_target, do_cut_head, deliver_head, enter_recover
+local goto_xue, ask_quest, goto_region, start_search, enter_wait_manual, engage_target, do_cut_head, start_weapon_swap_cut, restore_main_weapon, deliver_head, enter_recover
+
+restore_main_weapon = function()
+  if not Xue.swap.swapped then return false end
+  Xue.swap.swapped = false
+  local cmds = {}
+  if Xue.swap.cut_weapon then table.insert(cmds, "unwield " .. Xue.swap.cut_weapon) end
+  if Xue.swap.main_weapon then table.insert(cmds, "wield " .. Xue.swap.main_weapon) end
+  if #cmds > 0 then
+    XYJ.log("OK", string.format("[Xue] 割头完毕！自动切回原主武器 (%s)", tostring(Xue.swap.main_weapon or "空手")))
+    XYJ.sender.send_batch(cmds)
+    return true
+  end
+  return false
+end
+
+start_weapon_swap_cut = function()
+  if not is_active() then return end
+  clear_timers()
+  Xue.swap.tried       = true
+  Xue.swap.scanning    = true
+  Xue.swap.main_weapon = nil
+  Xue.swap.cut_weapon  = nil
+  XYJ.log("INFO", "[Xue] 当前主武器无法割头，正在扫描行囊 (i) 自动换装刀/剑割头...")
+  XYJ.sender.send("i")
+
+  set_timer("swap_scan_done", 1.2, function()
+    if not is_active() or Xue.state ~= "CUTTING" then return end
+    Xue.swap.scanning = false
+    if not Xue.swap.cut_weapon then
+      Xue.stats.failed = Xue.stats.failed + 1
+      XYJ.log("WARN", "[Xue] 扫描行囊未发现任何刀/剑类兵器，无法割头，中止任务（请随身备一把刀或剑）")
+      XYJ.runner.release("背包无刀剑无法割头")
+      return
+    end
+    local cmds = {}
+    if Xue.swap.main_weapon then
+      table.insert(cmds, "unwield " .. Xue.swap.main_weapon)
+    end
+    table.insert(cmds, "wield " .. Xue.swap.cut_weapon)
+    Xue.swap.swapped = true
+    XYJ.log("OK", string.format("[Xue] 识别到备用刀剑 (%s)%s，自动换装并重新 cut corpse...",
+      Xue.swap.cut_weapon,
+      Xue.swap.main_weapon and ("，先卸主武器 " .. Xue.swap.main_weapon) or ""))
+    XYJ.sender.send_batch(cmds)
+    set_timer("swap_recut", 0.7, function()
+      if is_active() and Xue.state == "CUTTING" then
+        do_cut_head()
+      end
+    end)
+  end)
+end
 
 enter_wait_manual = function(reason)
   if not is_active() or not Xue.target then return end
@@ -350,6 +440,7 @@ engage_target = function()
   if XYJ.walker then XYJ.walker.stop() end
 
   Xue.state = "FIGHT"
+  reset_swap()
   local t = Xue.target
   XYJ.log("OK", string.format("[Xue] 锁定逃犯 %s(%s)！转交战斗引擎开杀", t.name, t.id))
 
@@ -370,6 +461,7 @@ end
 enter_recover = function()
   if not is_active() then return end
   clear_timers()
+  reset_swap()
   Xue.state  = "RECOVER"
   Xue.target = nil
   XYJ.log("INFO", "[Xue] 任务交差完成，恢复状态...")
@@ -395,6 +487,7 @@ function Xue.start(mode)
   end
 
   XYJ.runner.acquire("xue", shutdown)
+  reset_swap()
   Xue.loop_mode          = (mode == "loop")
   Xue.at_npc             = false
   Xue.target             = nil
@@ -525,13 +618,35 @@ XYJ.reg_trigger(tempRegexTrigger("^(.+?)(?:「啪」的一声倒在地上，挣�
     return
   end
   XYJ.log("OK", string.format("[Xue] 检测到手动击杀目标逃犯【%s】！自动接管割头、回长安交差并续跑", dead_name))
+  reset_swap()
   Xue.state = "FIGHT"
   set_timer("manual_pre_cut", 0.6, function()
     if is_active() and Xue.state == "FIGHT" then do_cut_head() end
   end)
 end))
 
--- 7. 割头成功 / 背包满落地补拾 / 未装备刀剑报错
+-- 6c. 割头换装行囊扫描（匹配 inventory.c 已装备 □ 行与未装备行）
+XYJ.reg_trigger(tempRegexTrigger("^ □ (.+)\\(([A-Za-z0-9_ -]+)\\)", function()
+  if not is_active() or Xue.state ~= "CUTTING" or not Xue.swap.scanning then return end
+  if Xue.swap.main_weapon then return end
+  local cn = matches[2] or ""
+  local id = (matches[3] or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+  if id ~= "" and is_main_weapon(cn, id) then
+    Xue.swap.main_weapon = id
+  end
+end))
+
+XYJ.reg_trigger(tempRegexTrigger("^   (.+)\\(([A-Za-z0-9_ -]+)\\)", function()
+  if not is_active() or Xue.state ~= "CUTTING" or not Xue.swap.scanning then return end
+  if Xue.swap.cut_weapon then return end
+  local cn = matches[2] or ""
+  local id = (matches[3] or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+  if id ~= "" and is_cut_weapon(cn, id) then
+    Xue.swap.cut_weapon = id
+  end
+end))
+
+-- 7. 割头成功 / 背包满落地补拾 / 未装备刀剑自动换装割头
 XYJ.reg_trigger(tempRegexTrigger("你身上负重已满，头颅滚落在了地上，请及时拾取！", function()
   if is_active() and (Xue.state == "CUTTING" or Xue.state == "DELIVERING") then
     XYJ.log("WARN", "[Xue] 背包负重已满导致头颅落地，尝试补发 get toulu...")
@@ -542,22 +657,29 @@ end))
 XYJ.reg_trigger(tempRegexTrigger("嚓地一下，把.+的头砍了下来。", function()
   if is_active() and Xue.state == "CUTTING" then
     clear_timers()
-    set_timer("post_cut_deliver", 0.6, deliver_head)
+    local swapped_back = restore_main_weapon()
+    set_timer("post_cut_deliver", swapped_back and 1.0 or 0.6, deliver_head)
   end
 end))
 
 XYJ.reg_trigger(tempRegexTrigger("(?:你应该找把剑，或是刀什么的。|你应该先有武器。)", function()
   if is_active() and Xue.state == "CUTTING" then
     clear_timers()
-    Xue.stats.failed = Xue.stats.failed + 1
-    XYJ.log("WARN", "[Xue] 割头失败：必须装备刀(blade)或剑(sword)类兵器！请换武器后手动 cut corpse 并交差")
-    XYJ.runner.release("缺少刀剑无法割头")
+    if not Xue.swap.tried then
+      start_weapon_swap_cut()
+    else
+      restore_main_weapon()
+      Xue.stats.failed = Xue.stats.failed + 1
+      XYJ.log("WARN", "[Xue] 换装后割头仍失败，请确认备用刀/剑可正常 wield 并手动 cut corpse")
+      XYJ.runner.release("换装后割头失败")
+    end
   end
 end))
 
 XYJ.reg_trigger(tempRegexTrigger("(?:那已是腐烂的尸体了。|这里没有这个死人。|那是不是完整的尸体。)", function()
   if is_active() and Xue.state == "CUTTING" then
     clear_timers()
+    restore_main_weapon()
     Xue.stats.failed = Xue.stats.failed + 1
     XYJ.log("WARN", "[Xue] 尸体不存在或已腐烂，无法割取头颅")
     XYJ.runner.release("无法割取头颅")
