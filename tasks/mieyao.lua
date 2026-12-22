@@ -1,14 +1,17 @@
 -- ~/xyj-bot/tasks/mieyao.lua
--- 袁天罡 / 李靖灭妖模块（已接入随机落点自动归位 + 精准界内巡逻）
+-- 袁天罡 / 李靖灭妖模块（复用 mp_routes + mieyao_routes 全覆盖路由，支持双轮复扫、WAIT_MANUAL 保活与起飞自愈）
 local Mieyao = {
-  state        = "IDLE", -- IDLE / TO_NPC / ASKING / TO_REGION / SEARCH / FIGHT / RECOVER / WAIT_CD / CANCELING
+  state        = "IDLE", -- IDLE / TO_NPC / ASKING / TO_REGION / SEARCH / WAIT_MANUAL / FIGHT / RECOVER / WAIT_CD / CANCELING
   profile      = nil,    -- "ytg" or "lijing"
   loop_mode    = false,
   round_settled = false,
   target       = nil,    -- { name = "...", id = "...", region = "..." }
   timers       = {},
   search_steps = 0,
+  search_pass  = 0,
   last_dir     = nil,
+  check_bishui = false,
+  has_bishui   = false,
   stats        = { killed = 0, canceled = 0 },
   cfg = {
     max_search_steps = 45,  -- 单区域自动搜图上限，超出暂停交由人工
@@ -16,6 +19,25 @@ local Mieyao = {
     cd_retry_sec     = 15,  -- 冷却未到时重试询问间隔
   },
 }
+
+local MP_ROUTE_ALIASES = {
+  ["通天河"] = "陈家庄",
+  ["玉华县"] = "玉华府",
+}
+
+local function resolve_route(region_name)
+  if not region_name then return nil, nil end
+  if XYJ.mp_routes then
+    local r = XYJ.mp_routes[region_name] or XYJ.mp_routes[MP_ROUTE_ALIASES[region_name]]
+    if r then return r, "mp_routes" end
+  end
+  if XYJ.mieyao_routes and XYJ.mieyao_routes[region_name] then
+    return XYJ.mieyao_routes[region_name], "mieyao_routes"
+  end
+  local reg = XYJ.regions and XYJ.regions.get(region_name) or nil
+  if reg then return reg, "regions" end
+  return nil, nil
+end
 
 local PROFILES = {
   ytg = {
@@ -92,32 +114,88 @@ local function shutdown(reason)
 end
 
 -- 前向声明
-local goto_npc, ask_quest, goto_region, start_search, engage_target, enter_recover
+local goto_npc, ask_quest, goto_region, start_search, enter_wait_manual, engage_target, enter_recover
+
+-- 起飞状态自愈重试（最多 2 次）：覆盖 low_sen / low_kee / low_mana / busy / 战斗中
+local function safe_fly_go(hub, on_done, attempt)
+  attempt = attempt or 0
+  if not is_active() then return end
+
+  XYJ.fly.go(hub, function(ok, reason)
+    if not is_active() then return end
+    if ok then
+      on_done(true, reason)
+      return
+    end
+
+    local r = tostring(reason or "")
+    if attempt < 2 then
+      if r:find("low_sen", 1, true) or r:find("精神", 1, true) then
+        XYJ.log("INFO", string.format("[Mieyao] 起飞精神不足，瞬发 exert refresh 并于 1.0s 后重试 (%d/2)", attempt + 1))
+        XYJ.sender.send("exert refresh")
+        set_timer("fly_retry", 1.0, function() safe_fly_go(hub, on_done, attempt + 1) end)
+        return
+      elseif r:find("low_kee", 1, true) or r:find("气血", 1, true) then
+        XYJ.log("INFO", string.format("[Mieyao] 起飞气血不足，瞬发 exert recover 并于 1.0s 后重试 (%d/2)", attempt + 1))
+        XYJ.sender.send("exert recover")
+        set_timer("fly_retry", 1.0, function() safe_fly_go(hub, on_done, attempt + 1) end)
+        return
+      elseif r:find("low_mana", 1, true) or r:find("法力", 1, true) then
+        XYJ.log("INFO", string.format("[Mieyao] 起飞法力不足，快速补法力后重试 (%d/2)", attempt + 1))
+        if XYJ.recovery then
+          XYJ.recovery.start(function()
+            if is_active() then safe_fly_go(hub, on_done, attempt + 1) end
+          end)
+          return
+        end
+      elseif r:find("busy", 1, true) or r:find("战斗", 1, true) or r:find("忙", 1, true) then
+        XYJ.log("INFO", string.format("[Mieyao] 起飞遇忙乱/战斗残留，2.0s 后重试 (%d/2)", attempt + 1))
+        set_timer("fly_retry", 2.0, function() safe_fly_go(hub, on_done, attempt + 1) end)
+        return
+      end
+    end
+
+    on_done(false, reason)
+  end)
+end
 
 goto_npc = function(after_fn)
   local p = active_profile()
   if not p or not is_active() then return end
   clear_timers()
   Mieyao.state = "TO_NPC"
-  XYJ.log("INFO", string.format("[Mieyao] 前往 %s 处 (fly %s)...", p.label, p.fly_hub))
 
-  XYJ.fly.go(p.fly_hub, function(ok, reason)
+  local function do_fly_npc()
     if not is_active() then return end
-    if not ok then
-      XYJ.log("WARN", "[Mieyao] 飞行失败：" .. tostring(reason) .. "，请手动处理或先 #rec")
-      XYJ.runner.release("飞行失败")
-      return
-    end
-    XYJ.walker.walk(p.walk_to_npc, function(ok2, reason2)
+    XYJ.log("INFO", string.format("[Mieyao] 前往 %s 处 (fly %s)...", p.label, p.fly_hub))
+    safe_fly_go(p.fly_hub, function(ok, reason)
       if not is_active() then return end
-      if not ok2 then
-        XYJ.log("WARN", "[Mieyao] 前往 NPC 路径受阻：" .. tostring(reason2))
-        XYJ.runner.release("寻路受阻")
+      if not ok then
+        XYJ.log("WARN", "[Mieyao] 飞行失败：" .. tostring(reason) .. "，请走出室外或先 #rec")
+        XYJ.runner.release("飞行失败")
         return
       end
-      after_fn()
+      XYJ.walker.walk(p.walk_to_npc, function(ok2, reason2)
+        if not is_active() then return end
+        if not ok2 then
+          XYJ.log("WARN", "[Mieyao] 前往 NPC 路径受阻：" .. tostring(reason2))
+          XYJ.runner.release("寻路受阻")
+          return
+        end
+        after_fn()
+      end)
     end)
-  end)
+  end
+
+  -- 若当前位于龙宫水下入口 under1，先上浮至东海海岸（室外）再起飞
+  local cur_room = XYJ.walker and XYJ.walker.last_room or ""
+  if cur_room == "/d/sea/under1" then
+    XYJ.log("INFO", "[Mieyao] 处于东海海底入口，先上浮至海岸再起飞...")
+    XYJ.walker.walk({ "up" }, function() do_fly_npc() end)
+    return
+  end
+
+  do_fly_npc()
 end
 
 ask_quest = function()
@@ -136,46 +214,80 @@ ask_quest = function()
   end)
 end
 
+enter_wait_manual = function(reason)
+  if not is_active() or not Mieyao.target then return end
+  clear_timers()
+  if XYJ.walker then XYJ.walker.stop() end
+  Mieyao.state = "WAIT_MANUAL"
+  local t = Mieyao.target
+  XYJ.log("WARN", string.format("[Mieyao] %s -> 切入【等待人工寻怪】保活态：目标 %s(%s) @ %s",
+    tostring(reason or "巡逻未遇目标"), t.name, t.id, t.region))
+  XYJ.log("INFO", string.format("[Mieyao] 请手动寻找目标：进房遇怪自动开杀，手动击杀后自动恢复续跑（#stop 或 #%s cancel 可取消）",
+    tostring(Mieyao.profile or "lijing")))
+  if XYJ.ui and XYJ.ui.refresh then XYJ.ui.refresh() end
+end
+
 goto_region = function()
   local t = Mieyao.target
   if not t or not is_active() then return end
   clear_timers()
 
-  local reg = XYJ.regions and XYJ.regions.get(t.region) or nil
-  if not reg or not reg.hub then
-    Mieyao.state = "SEARCH"
-    XYJ.log("WARN", string.format("[Mieyao] 目标区域【%s】无直飞枢纽！请手动前往（遇 %s 自动开打），或 #%s cancel",
-      t.region, t.id, Mieyao.profile))
+  local route, src = resolve_route(t.region)
+  if not route or not route.hub then
+    enter_wait_manual("目标区域【" .. tostring(t.region) .. "】无常规直飞枢纽")
     return
   end
 
-  Mieyao.state = "TO_REGION"
-  XYJ.log("INFO", string.format("[Mieyao] 目标【%s(%s)】位于【%s】-> fly %s",
-    t.name, t.id, t.region, reg.hub))
-
-  XYJ.fly.go(reg.hub, function(ok, reason)
+  local function proceed_fly()
     if not is_active() then return end
-    if not ok then
-      XYJ.log("WARN", "[Mieyao] 飞往目标区域失败：" .. tostring(reason))
-      XYJ.runner.release("飞往区域失败")
-      return
-    end
-    if reg.entry and #reg.entry > 0 then
-      XYJ.log("INFO", string.format("[Mieyao] 正在沿固定路径进入【%s】(%d 步)...", t.region, #reg.entry))
-      XYJ.walker.walk(reg.entry, function(ok2, r2)
-        if not is_active() then return end
-        if not ok2 then
-          XYJ.log("WARN", "[Mieyao] 进区路径受阻：" .. tostring(r2) .. "，请人工接管")
-          return
-        end
-        if Mieyao.state == "TO_REGION" then start_search() end
-      end)
-    else
-      set_timer("post_fly_search", 0.8, function()
-        if Mieyao.state == "TO_REGION" then start_search() end
-      end)
-    end
-  end)
+    Mieyao.state = "TO_REGION"
+    XYJ.log("INFO", string.format("[Mieyao] 目标【%s(%s)】位于【%s】(%s) -> fly %s",
+      t.name, t.id, t.region, tostring(src), route.hub))
+
+    safe_fly_go(route.hub, function(ok, reason)
+      if not is_active() then return end
+      if not ok then
+        enter_wait_manual("飞往区域失败: " .. tostring(reason))
+        return
+      end
+      if route.entry and #route.entry > 0 then
+        XYJ.log("INFO", string.format("[Mieyao] 正在沿固定路径进入【%s】(%d 步)...", t.region, #route.entry))
+        XYJ.walker.walk(route.entry, function(ok2, r2)
+          if not is_active() then return end
+          if not ok2 then
+            enter_wait_manual("进区路径受阻: " .. tostring(r2))
+            return
+          end
+          if Mieyao.state == "TO_REGION" then start_search() end
+        end)
+      else
+        set_timer("post_fly_search", 0.8, function()
+          if Mieyao.state == "TO_REGION" then start_search() end
+        end)
+      end
+    end)
+  end
+
+  -- 龙宫需核验随身是否携带避水咒，无则直接切入人工保活避免白走 19 步
+  if route.require_bishui then
+    Mieyao.check_bishui = true
+    Mieyao.has_bishui   = false
+    XYJ.log("INFO", "[Mieyao] 目标位于龙宫，先核验是否随身携带避水咒...")
+    XYJ.sender.send("i")
+    set_timer("bishui_check", 1.8, function()
+      Mieyao.check_bishui = false
+      if not is_active() then return end
+      if Mieyao.has_bishui then
+        XYJ.log("OK", "[Mieyao] 检测到避水咒，开始前往东海潜入龙宫")
+        proceed_fly()
+      else
+        enter_wait_manual("龙宫需随身携带避水咒，未检测到避水咒")
+      end
+    end)
+    return
+  end
+
+  proceed_fly()
 end
 
 start_search = function()
@@ -183,31 +295,85 @@ start_search = function()
   clear_timers()
   Mieyao.state = "SEARCH"
   Mieyao.search_steps = 0
+  Mieyao.search_pass  = 1
   Mieyao.last_dir = nil
 
-  -- 优先使用统一巡逻入口（自动处理随机落点归位 + 锚点安全 DFS 巡逻）
-  if XYJ.regions and XYJ.regions.start_patrol(Mieyao.target.region, function(ok, reason)
-    if not is_active() or Mieyao.state ~= "SEARCH" then return end
-    if ok then
-      XYJ.log("WARN", string.format("[Mieyao] 已巡逻完【%s】公共区域未见 %s（可能在门禁/偏僻房），请手动寻找或 #%s cancel",
-        Mieyao.target.region, Mieyao.target.id, Mieyao.profile))
-    else
-      XYJ.log("WARN", "[Mieyao] 巡逻中断 (" .. tostring(reason) .. ")，保持遇怪侦测，请人工接管")
+  local t = Mieyao.target
+  local route, src = resolve_route(t.region)
+
+  -- 1. 优先使用 mp_routes / mieyao_routes（支持随机落点归位 + 双轮折返复扫）
+  if route and (src == "mp_routes" or src == "mieyao_routes") and route.patrol and #route.patrol > 0 then
+    local function run_pass2()
+      if not is_active() or Mieyao.state ~= "SEARCH" then return end
+      if route.reverse and #route.reverse > 0 then
+        Mieyao.search_pass = 2
+        XYJ.log("INFO", string.format("[Mieyao] 第 1 轮未见 %s，启动第 2 轮逆向折返复扫（%d 步）...",
+          t.id, #route.reverse))
+        XYJ.walker.walk(route.reverse, function(ok2, r2)
+          if not is_active() or Mieyao.state ~= "SEARCH" then return end
+          if ok2 then
+            enter_wait_manual("双轮全覆盖巡逻均未遇目标")
+          else
+            enter_wait_manual("第 2 轮折返巡逻中断: " .. tostring(r2))
+          end
+        end)
+      else
+        enter_wait_manual("第 1 轮巡逻未遇目标")
+      end
     end
+
+    local function run_pass1()
+      if not is_active() or Mieyao.state ~= "SEARCH" then return end
+      XYJ.log("INFO", string.format("[Mieyao] 启动【%s】全覆盖第 1 轮巡逻（%s，%d 步）...",
+        t.region, src, #route.patrol))
+      XYJ.walker.walk(route.patrol, function(ok1, r1)
+        if not is_active() or Mieyao.state ~= "SEARCH" then return end
+        if ok1 then
+          run_pass2()
+        else
+          enter_wait_manual("第 1 轮巡逻中断: " .. tostring(r1))
+        end
+      end)
+    end
+
+    local need_homing = not (route.entry and #route.entry > 0)
+    local hm = need_homing and XYJ.fly_homing and (XYJ.fly_homing[route.hub] or XYJ.fly_homing[t.region]) or nil
+    local cur_room = XYJ.walker and XYJ.walker.last_room or nil
+    local home_steps = (hm and hm.homing and cur_room) and (hm.homing[cur_room] or hm.homing[cur_room .. ".c"]) or nil
+    if home_steps and #home_steps > 0 then
+      XYJ.log("INFO", string.format("[Mieyao] 【%s】检测到随机落点 %s，先归位（%d 步）再全覆盖巡逻",
+        t.region, cur_room, #home_steps))
+      XYJ.walker.walk(home_steps, function(okh, rh)
+        if not is_active() or Mieyao.state ~= "SEARCH" then return end
+        if not okh then
+          enter_wait_manual("归位受阻: " .. tostring(rh))
+          return
+        end
+        run_pass1()
+      end)
+    else
+      run_pass1()
+    end
+    return
+  end
+
+  -- 2. 次选统一区域巡逻入口（如荆棘岭 @push_jingji）
+  if XYJ.regions and XYJ.regions.start_patrol(t.region, function(ok, reason)
+    if not is_active() or Mieyao.state ~= "SEARCH" then return end
+    enter_wait_manual(ok and "区域巡逻未遇目标" or ("巡逻中断: " .. tostring(reason)))
   end) then
     return
   end
 
-  -- 兜底：尚未建巡逻表的直飞区域，采用受控防回头搜索 + 无出口熔断
+  -- 3. 兜底防回头搜索
   local empty_exits = 0
   XYJ.log("INFO", string.format("[Mieyao] 开始在【%s】受控搜寻 %s（最多 %d 步）",
-    Mieyao.target.region, Mieyao.target.id, Mieyao.cfg.max_search_steps))
+    t.region, t.id, Mieyao.cfg.max_search_steps))
 
   local function step()
     if Mieyao.state ~= "SEARCH" then return end
     if Mieyao.search_steps >= Mieyao.cfg.max_search_steps then
-      XYJ.log("WARN", string.format("[Mieyao] 已搜寻 %d 步未找到 %s，暂停自动漫步！可手动寻找或 #%s cancel",
-        Mieyao.search_steps, Mieyao.target.id, Mieyao.profile))
+      enter_wait_manual(string.format("已搜寻 %d 步未找到目标", Mieyao.search_steps))
       return
     end
 
@@ -215,7 +381,7 @@ start_search = function()
     if #exits == 0 then
       empty_exits = empty_exits + 1
       if empty_exits >= 2 then
-        XYJ.log("WARN", "[Mieyao] 当前房间无任何明显出口，已熔断停步，请人工脱困")
+        enter_wait_manual("当前房间无明显出口")
         return
       end
       XYJ.sender.send("look")
@@ -269,10 +435,10 @@ engage_target = function()
   end)
 end
 
--- 允许在 SEARCH/TO_REGION 人工寻到怪后执行 #fight 接管战斗而不打断 #lijing loop
+-- 允许在 SEARCH/TO_REGION/WAIT_MANUAL 人工寻到怪后执行 #fight 接管战斗而不打断循环
 function Mieyao.manual_engage(target_id)
   if not is_active() then return false end
-  if Mieyao.state ~= "SEARCH" and Mieyao.state ~= "TO_REGION" then return false end
+  if Mieyao.state ~= "SEARCH" and Mieyao.state ~= "TO_REGION" and Mieyao.state ~= "WAIT_MANUAL" then return false end
   if not Mieyao.target then
     Mieyao.target = { name = target_id or "目标", id = (target_id or ""):lower() }
   elseif target_id and target_id ~= "" then
@@ -409,8 +575,8 @@ XYJ.reg_trigger(tempRegexTrigger("(?:袁天罡将手中桃木剑缓缓放下，�
   end
 end))
 
--- 4b. 2026 安全房刷怪失败回滚兜底（循环模式延迟重试最多 3 次）
-XYJ.reg_trigger(tempRegexTrigger("眼下四海升平，暂未发现妖魔踪迹，请稍后再试", function()
+-- 4b. 2026 安全房刷怪失败回滚兜底（兼容袁天罡“请稍后再试”与李靖“你过会再来问我吧”）
+XYJ.reg_trigger(tempRegexTrigger("眼下四海升平，暂未发现妖魔踪迹，(?:请稍后再试|你过会再来问我吧)", function()
   if not is_active() or Mieyao.state ~= "ASKING" then return end
   clear_timers()
   if Mieyao.loop_mode then
@@ -445,20 +611,30 @@ XYJ.reg_trigger(tempRegexTrigger("(?:袁天罡说道：既然力有未逮，这�
   end
 end))
 
--- 7. 房间物件栏实时侦测目标妖怪（自动搜图或人工走动均生效）
+-- 6b. 龙宫避水咒背包探测
+XYJ.reg_trigger(tempRegexTrigger("(?:避水咒|Bishui zhou|bishui zhou)", function()
+  if Mieyao.check_bishui then
+    Mieyao.has_bishui = true
+  end
+end))
+
+-- 7. 房间物件栏实时侦测目标妖怪（自动搜图或 WAIT_MANUAL 人工寻怪均自动接管）
 XYJ.reg_trigger(tempRegexTrigger("^  .+\\(([A-Za-z0-9_ -]+)\\)", function()
   if not is_active() or not Mieyao.target then return end
-  if Mieyao.state ~= "SEARCH" and Mieyao.state ~= "TO_REGION" then return end
+  if Mieyao.state ~= "SEARCH" and Mieyao.state ~= "TO_REGION" and Mieyao.state ~= "WAIT_MANUAL" then return end
   local seen_id = matches[2]:lower():gsub("^%s+", ""):gsub("%s+$", "")
   if seen_id == Mieyao.target.id then
+    if Mieyao.state == "WAIT_MANUAL" then
+      XYJ.log("OK", string.format("[Mieyao] 人工寻怪命中目标 %s(%s)，自动接管开杀！", Mieyao.target.name, Mieyao.target.id))
+    end
     engage_target()
   end
 end))
 
--- 8. 击杀结算奖励（不依赖黄金文案，与 combat 回调双保险驱动下一轮）
+-- 8. 击杀结算奖励（不依赖黄金文案，兼容 WAIT_MANUAL 手动直接击杀后自动续跑）
 XYJ.reg_trigger(tempRegexTrigger("你得到了(.+)点武学经验和(.+)点潜能(?:、(.+)道行)?[!！]", function()
   if not is_active() then return end
-  if Mieyao.state ~= "FIGHT" and Mieyao.state ~= "SEARCH" then return end
+  if Mieyao.state ~= "FIGHT" and Mieyao.state ~= "SEARCH" and Mieyao.state ~= "WAIT_MANUAL" then return end
   Mieyao.round_settled = true
   Mieyao.state = "RECOVER"
   if XYJ.combat and XYJ.combat.active then XYJ.combat.stop("任务已结算") end

@@ -283,13 +283,23 @@ local function build_task_html()
   local foot_txt = "急停：#stop  |  面板：#panel on/off"
 
   if mod_name == "ytg" or mod_name == "lijing" then
-    badge = "#38bdf8"
     local m = XYJ.mieyao or {}
-    title = ((mod_name == "ytg") and "袁天罡灭妖" or "李靖灭妖") .. " · " .. tostring(m.state or "-")
-    line1_lbl, line1_val = "区域", (m.target and m.target.region) or "-"
-    line2_lbl, line2_val = "目标", (m.target and m.target.name) or "-"
-    line3_lbl, line3_val = "标识", (m.target and m.target.id) or "-"
-    foot_txt = string.format("本次已杀：%d  |  耗时：%s", (m.stats and m.stats.killed) or 0, dur_str)
+    local p_lbl = (mod_name == "ytg") and "袁天罡灭妖" or "李靖灭妖"
+    if m.state == "WAIT_MANUAL" then
+      badge = "#fbbf24"
+      title = p_lbl .. " · 等待人工寻怪"
+      line1_lbl, line1_val = "区域", (m.target and m.target.region) or "-"
+      line2_lbl, line2_val = "目标", m.target and string.format("%s (%s)", m.target.name or "-", m.target.id or "-") or "-"
+      line3_lbl, line3_val = "提示", "手动找到/击杀后自动接管续跑"
+      foot_txt = string.format("已杀：%d · #stop 取消 | %s", (m.stats and m.stats.killed) or 0, dur_str)
+    else
+      badge = "#38bdf8"
+      title = p_lbl .. " · " .. tostring(m.state or "-")
+      line1_lbl, line1_val = "区域", (m.target and m.target.region) or "-"
+      line2_lbl, line2_val = "目标", (m.target and m.target.name) or "-"
+      line3_lbl, line3_val = "标识", (m.target and m.target.id) or "-"
+      foot_txt = string.format("本次已杀：%d  |  耗时：%s", (m.stats and m.stats.killed) or 0, dur_str)
+    end
   elseif mod_name == "mp" then
     local mp = XYJ.menpai or {}
     if mp.state == "WAIT_MANUAL" then
