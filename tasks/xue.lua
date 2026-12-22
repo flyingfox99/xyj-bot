@@ -74,16 +74,19 @@ local function is_active()
 end
 
 local function resolve_region(raw_name)
+  if XYJ.xue_routes and XYJ.xue_routes[raw_name] then
+    return raw_name, XYJ.xue_routes[raw_name], true
+  end
   local mapped = REGION_ALIAS[raw_name] or raw_name
   local reg = XYJ.regions and XYJ.regions.get(mapped) or nil
   if reg and reg.hub then
-    return mapped, reg
+    return mapped, reg, false
   end
   local fb = REGION_FALLBACK[raw_name]
   if fb then
-    return raw_name, fb
+    return raw_name, fb, false
   end
-  return raw_name, nil
+  return raw_name, nil, false
 end
 
 local function shutdown(reason)
@@ -166,15 +169,17 @@ goto_region = function()
   clear_timers()
   Xue.at_npc = false
 
-  local reg_key, reg = resolve_region(t.region)
+  local reg_key, reg, is_xue_route = resolve_region(t.region)
   if not reg or not reg.hub then
     enter_wait_manual("目标区域无直飞枢纽")
     return
   end
 
   t.patrol_key = reg_key
+  t.xue_route  = is_xue_route and reg or nil
   Xue.state = "TO_REGION"
-  XYJ.log("INFO", string.format("[Xue] 目标【%s(%s)】位于【%s】-> fly %s", t.name, t.id, t.region, reg.hub))
+  XYJ.log("INFO", string.format("[Xue] 目标【%s(%s)】位于【%s】-> fly %s%s",
+    t.name, t.id, t.region, reg.hub, is_xue_route and " (专属全覆盖表)" or ""))
 
   XYJ.fly.go(reg.hub, function(ok, reason)
     if not is_active() then return end
@@ -183,19 +188,42 @@ goto_region = function()
       enter_wait_manual("飞往区域失败: " .. tostring(reason))
       return
     end
-    if reg.entry and #reg.entry > 0 then
-      XYJ.walker.walk(reg.entry, function(ok2, r2)
+
+    local function after_homing()
+      if not is_active() or Xue.state ~= "TO_REGION" then return end
+      if reg.entry and #reg.entry > 0 then
+        XYJ.walker.walk(reg.entry, function(ok2, r2)
+          if not is_active() then return end
+          if not ok2 then
+            enter_wait_manual("进区路径受阻: " .. tostring(r2))
+            return
+          end
+          if Xue.state == "TO_REGION" then start_search() end
+        end)
+      else
+        set_timer("post_fly_search", 0.8, function()
+          if Xue.state == "TO_REGION" then start_search() end
+        end)
+      end
+    end
+
+    -- 专属表支持随机落点先归位至 anchor 再执行 entry + patrol
+    local h_info = is_xue_route and XYJ.fly_homing and XYJ.fly_homing[reg.hub] or nil
+    local landed = XYJ.walker and XYJ.walker.last_room or nil
+    local h_steps = (h_info and h_info.homing and landed) and (h_info.homing[landed] or h_info.homing[landed .. ".c"]) or nil
+    if h_steps and #h_steps > 0 then
+      XYJ.log("INFO", string.format("[Xue] 检测到随机落点 %s，先归位至 %s (%d 步)...",
+        landed, h_info.anchor or "锚点", #h_steps))
+      XYJ.walker.walk(h_steps, function(hok, hr)
         if not is_active() then return end
-        if not ok2 then
-          enter_wait_manual("进区路径受阻: " .. tostring(r2))
+        if not hok then
+          enter_wait_manual("归位受阻: " .. tostring(hr))
           return
         end
-        if Xue.state == "TO_REGION" then start_search() end
+        after_homing()
       end)
     else
-      set_timer("post_fly_search", 0.8, function()
-        if Xue.state == "TO_REGION" then start_search() end
-      end)
+      after_homing()
     end
   end)
 end
@@ -206,6 +234,32 @@ start_search = function()
   Xue.state = "SEARCH"
   Xue.search_steps = 0
   Xue.last_dir = nil
+
+  local xr = Xue.target.xue_route
+  if xr and xr.patrol and #xr.patrol > 0 then
+    XYJ.log("INFO", string.format("[Xue] 启动【%s】专属全覆盖巡逻 第 1 轮（%d 步）...", Xue.target.region, #xr.patrol))
+    XYJ.walker.walk(xr.patrol, function(ok, reason)
+      if not is_active() or Xue.state ~= "SEARCH" then return end
+      if not ok then
+        enter_wait_manual("第 1 轮巡逻中断: " .. tostring(reason))
+        return
+      end
+      if xr.reverse and #xr.reverse > 0 then
+        XYJ.log("INFO", string.format("[Xue] 第 1 轮未遭遇逃犯，启动第 2 轮逆向折返复扫（%d 步）...", #xr.reverse))
+        XYJ.walker.walk(xr.reverse, function(ok2, r2)
+          if not is_active() or Xue.state ~= "SEARCH" then return end
+          if ok2 then
+            enter_wait_manual("已完成双轮正反全覆盖复扫，仍未发现逃犯")
+          else
+            enter_wait_manual("第 2 轮复扫中断: " .. tostring(r2))
+          end
+        end)
+      else
+        enter_wait_manual("已巡逻完区域未发现逃犯")
+      end
+    end)
+    return
+  end
 
   local pkey = Xue.target.patrol_key or Xue.target.region
   if XYJ.regions and XYJ.regions.start_patrol(pkey, function(ok, reason)

@@ -5,6 +5,7 @@ local Obstacles = {}
 -- 1. 纯指令交互拦截（命中 msg 关键词后自动发送 cmd，延迟后重走当前步）
 Obstacles.interactive = {
   { msg = "乌鸦先生喝道：干嘛的", cmd = "answer 0", delay = 0.8, desc = "大雪山乌鸦先生盘问" },
+  { msg = "秦安喝道：将军府岂是你乱闯之地", cmd = "answer 拜师", delay = 0.8, desc = "将军府秦安盘问" },
 }
 
 -- 2. 38 区 valid_leave 把守 NPC 战力档案

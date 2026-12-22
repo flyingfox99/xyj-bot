@@ -185,9 +185,6 @@ Regions.data = {
   ["黄风岭"]   = { hub = "huangfeng" },
   ["清华庄"]   = { hub = "qinghua" },
   ["毛颖山"]   = { hub = "maoying" },
-  ["月宫"]     = { hub = "moon" },
-  ["梅山"]     = { hub = "meishan" },
-  ["灵山"]     = { hub = "lingshan" },
 }
 
 function Regions.get(name)
