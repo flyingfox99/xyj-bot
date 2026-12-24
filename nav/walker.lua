@@ -53,8 +53,28 @@ local function send_next_step()
   local step = j.steps[j.idx]
   if j.timer then killTimer(j.timer) end
 
-  -- 特殊指令：荆棘岭循环推荆棘（直到闪出道路，累了自动 exert recover）
+  -- 特殊指令：荆棘岭循环推荆棘（若目标方向已畅通直接跳过；否则循环推至开路，最多 40 次防死循环）
   if step == "@push_jingji" then
+    local next_step = j.steps[j.idx + 1]
+    if next_step then
+      local next_dir = expand_dir(next_step)
+      for _, ex in ipairs(Walker.last_exits or {}) do
+        if ex == next_dir then
+          j.pushing = false
+          j.push_count = 0
+          j.idx = j.idx + 1
+          send_next_step()
+          return
+        end
+      end
+    end
+    j.push_count = (j.push_count or 0) + 1
+    if j.push_count > 40 then
+      j.pushing = false
+      j.push_count = 0
+      finish_job(false, "单房推荆棘超过 40 次仍未开路")
+      return
+    end
     j.pushing = true
     XYJ.sender.send("push jingji")
     j.timer = XYJ.reg_timer(tempTimer(0.8, function()
@@ -63,7 +83,7 @@ local function send_next_step()
       end
     end))
     return
-   end
+  end
 
   -- 特殊指令：纯交互命令（不切换房间，执行后延迟推进，如 @cmd:ask chanshi about 扫塔）
   if step:sub(1, 5) == "@cmd:" then
@@ -207,14 +227,19 @@ XYJ.reg_trigger(tempRegexTrigger("^(?:你的动作还没有完成，不能移动
   end))
 end))
 
--- 荆棘岭推荆棘闭环
-XYJ.reg_trigger(tempRegexTrigger("(?:荆棘被推到两旁，闪出一条道路。|周围已经没有荆棘了。)", function()
+-- 荆棘岭推荆棘闭环（兼容新方向提示、已开路提示及旧版穿透 emote 兜底，延迟 0.3s 推进下一步）
+XYJ.reg_trigger(tempRegexTrigger("(?:荆棘被推到两旁，闪出一条|周围已经没有荆棘了。|你要对谁做这个动作？)", function()
   local j = Walker.job
   if not j or not j.pushing then return end
   j.pushing = false
+  j.push_count = 0
   if j.timer then killTimer(j.timer) end
-  j.idx = j.idx + 1
-  send_next_step()
+  j.timer = XYJ.reg_timer(tempTimer(0.3, function()
+    if Walker.job == j then
+      j.idx = j.idx + 1
+      send_next_step()
+    end
+  end))
 end))
 
 XYJ.reg_trigger(tempRegexTrigger("^你太累了，歇歇吧！$", function()

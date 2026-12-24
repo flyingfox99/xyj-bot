@@ -95,19 +95,22 @@ Regions.data = {
     patrol = { "north", "north", "east", "east", "northeast", "east", "eastup", "southeast", "northwest", "westdown", "west", "southwest", "west", "west", "west", "south", "north", "west", "north", "south", "northup", "southdown", "south", "north", "west", "north", "south", "south", "north", "west", "south", "south", "south", "south", "east", "west", "north", "north", "north", "north", "west", "west", "west", "east", "east", "east", "east", "east", "east", "east", "south", "south", "south", "south", "west", "east", "north", "north" },
   },
   ["荆棘岭"] = {
-  hub = "jingjiling", entry = {},
-  patrol = {
-    "@push_jingji", "westup",
-    "@push_jingji", "southwest",
-    "@push_jingji", "west",
-    "@push_jingji", "northwest",
-    "@push_jingji", "westup",
-    "@push_jingji", "northwest",
-    "@push_jingji", "westup",
-    "@push_jingji", "south",
-    "north", "eastdown", "southeast", "eastdown", "southeast", "east", "northeast", "eastdown",
+    hub = "jingjiling", entry = {},
+    patrol = {
+      "@push_jingji", "westup",
+      "@push_jingji", "southwest",
+      "@push_jingji", "west",
+      "@push_jingji", "northwest",
+      "@push_jingji", "westup",
+      "@push_jingji", "northwest",
+      "@push_jingji", "westup",
+      "@push_jingji", "south",
+      -- 南侧林区 6 房闭环（ping 处遇赤身鬼使由 obstacles.lua 自动清障）
+      "southup", "southwest", "southeast", "east", "northeast", "west", "north", "northdown",
+      -- 返程回到 jingji1
+      "north", "eastdown", "southeast", "eastdown", "southeast", "east", "northeast", "eastdown",
+    },
   },
-},
   ["小西天"] = {
     hub = "xiaoxitian", entry = {},
     patrol = { "northwest", "northwest", "east", "northeast", "east", "east", "east", "west", "west", "west", "southwest", "west", "north", "west", "southwest", "west", "east", "northeast", "east", "south", "southeast", "southeast", "south", "east", "east", "west", "north", "south", "south", "north", "west", "southwest", "south", "north", "northeast", "north" },
