@@ -1,7 +1,7 @@
 -- ~/xyj-bot/tasks/mieyao.lua
 -- 袁天罡 / 李靖灭妖模块（复用 mp_routes + mieyao_routes 全覆盖路由，支持双轮复扫、WAIT_MANUAL 保活与起飞自愈）
 local Mieyao = {
-  state        = "IDLE", -- IDLE / TO_NPC / ASKING / TO_REGION / SEARCH / WAIT_MANUAL / FIGHT / WAIT_WAKEUP / RECOVER / WAIT_CD / CANCELING / AUTO_CANCELING
+  state        = "IDLE", -- IDLE / TO_NPC / ASKING / TO_REGION / ENTER_DREAM / SEARCH / WAIT_MANUAL / FIGHT / WAIT_WAKEUP / RECOVER / WAIT_CD / CANCELING / AUTO_CANCELING
   profile      = nil,    -- "ytg" or "lijing"
   loop_mode    = false,
   round_settled = false,
@@ -13,6 +13,10 @@ local Mieyao = {
   last_dir     = nil,
   check_bishui = false,
   has_bishui   = false,
+  dream_phase        = nil,
+  has_pillow         = false,
+  dream_rent_tried   = false,
+  dream_sleep_retries = 0,
   stats        = { killed = 0, canceled = 0 },
   cfg = {
     max_search_steps = 45,  -- 单区域自动搜图上限，超出暂停交由人工
@@ -24,6 +28,25 @@ local Mieyao = {
 local MP_ROUTE_ALIASES = {
   ["通天河"] = "陈家庄",
   ["玉华县"] = "玉华府",
+}
+
+-- 红楼一梦室内房 -> 1~2 步退至最近室外房（室外房可直接 fly sky / fly changan 出梦）
+local HONGLOU_TO_OUTDOORS = {
+  ["/d/ourhome/honglou/cglaem"]     = { "west" },
+  ["/d/ourhome/honglou/dream"]      = { "east" },
+  ["/d/ourhome/honglou/wow"]        = { "west", "south" },
+  ["/d/ourhome/honglou/yard1"]      = { "south" },
+  ["/d/ourhome/honglou/village"]    = { "north" },
+  ["/d/ourhome/honglou/cottage"]    = { "out", "north" },
+  ["/d/ourhome/honglou/yard2"]      = { "south" },
+  ["/d/ourhome/honglou/lihuashu"]   = { "west", "south" },
+  ["/d/ourhome/honglou/miner"]      = { "east", "south" },
+  ["/d/ourhome/honglou/none"]       = { "down" },
+  ["/d/ourhome/honglou/main"]       = { "north" },
+  ["/d/ourhome/honglou/maineast"]   = { "west", "north" },
+  ["/d/ourhome/honglou/mainwest"]   = { "east", "north" },
+  ["/d/ourhome/honglou/fairyplace"] = { "down", "north" },
+  ["/d/ourhome/honglou/cool"]       = { "up" },
 }
 
 local function resolve_route(region_name)
@@ -103,9 +126,13 @@ end
 local function shutdown(reason)
   clear_timers()
   local p = active_profile()
-  Mieyao.state     = "IDLE"
-  Mieyao.loop_mode = false
-  Mieyao.profile   = nil
+  Mieyao.state       = "IDLE"
+  Mieyao.loop_mode   = false
+  Mieyao.profile     = nil
+  Mieyao.dream_phase = nil
+  Mieyao.has_pillow  = false
+  Mieyao.dream_rent_tried    = false
+  Mieyao.dream_sleep_retries = 0
   if XYJ.fly      then XYJ.fly.cancel() end
   if XYJ.walker   then XYJ.walker.stop() end
   if XYJ.combat   and XYJ.combat.active then XYJ.combat.stop("灭妖模块退出") end
@@ -115,7 +142,7 @@ local function shutdown(reason)
 end
 
 -- 前向声明
-local goto_npc, ask_quest, goto_region, start_search, enter_wait_manual, engage_target, enter_recover
+local goto_npc, ask_quest, goto_region, enter_dream, start_search, enter_wait_manual, engage_target, enter_recover
 local enter_recover_and_requeue, auto_cancel_and_reask, enter_wait_wakeup
 
 -- 起飞状态自愈重试（最多 2 次）：覆盖 low_sen / low_kee / low_mana / busy / 战斗中
@@ -197,6 +224,14 @@ goto_npc = function(after_fn)
     return
   end
 
+  -- 若当前位于红楼一梦室内房，先自动走 1~2 步到室外房再起飞出梦
+  local out_steps = HONGLOU_TO_OUTDOORS[cur_room]
+  if out_steps then
+    XYJ.log("INFO", string.format("[Mieyao] 处于红楼一梦室内 (%s)，先走 %d 步至室外再起飞出梦...", cur_room, #out_steps))
+    XYJ.walker.walk(out_steps, function() do_fly_npc() end)
+    return
+  end
+
   do_fly_npc()
 end
 
@@ -229,12 +264,106 @@ enter_wait_manual = function(reason)
   if XYJ.ui and XYJ.ui.refresh then XYJ.ui.refresh() end
 end
 
+enter_dream = function()
+  local t = Mieyao.target
+  if not t or not is_active() then return end
+  clear_timers()
+  Mieyao.state               = "ENTER_DREAM"
+  Mieyao.dream_phase         = "TO_KEZHAN"
+  Mieyao.has_pillow          = false
+  Mieyao.dream_rent_tried    = false
+  Mieyao.dream_sleep_retries = 0
+
+  -- 整体入梦安全超时兜底（180 秒，覆盖 90s 冷却 + 15s 睡眠 + 步行）
+  set_timer("dream_overall_timeout", 180, function()
+    if is_active() and Mieyao.state == "ENTER_DREAM" then
+      Mieyao.dream_phase = nil
+      enter_wait_manual("红楼一梦入梦流程超时（180秒）")
+    end
+  end)
+
+  local function do_enter_sleep_room()
+    if not is_active() or Mieyao.state ~= "ENTER_DREAM" then return end
+    Mieyao.dream_phase = "ENTER_SLEEP"
+    XYJ.log("INFO", "[Mieyao] 正在进入南城客栈睡房 (east)...")
+    XYJ.walker.walk({ "east" }, function(ok_e, reason_e)
+      if not is_active() or Mieyao.state ~= "ENTER_DREAM" then return end
+      if not ok_e then
+        -- 若因店小二拦路触发了自动付房钱流程，由触发器接管重入，此处不提前退出
+        if Mieyao.dream_phase == "PAYING_RENT" then return end
+        Mieyao.dream_phase = nil
+        enter_wait_manual("进入客栈睡房失败: " .. tostring(reason_e))
+        return
+      end
+      Mieyao.dream_phase = "SLEEPING"
+      XYJ.log("INFO", "[Mieyao] 已进入客栈睡房，执行 sleep 等待黄粱枕入梦...")
+      XYJ.sender.send("sleep")
+    end)
+  end
+
+  -- 若当前已在红楼一梦内，无需重复买枕入梦
+  local cur_room = XYJ.walker and XYJ.walker.last_room or ""
+  if cur_room == "/d/ourhome/honglou/kat" then
+    XYJ.log("OK", "[Mieyao] 已身处红楼一梦起点 (kat)，直接启动全区巡逻")
+    Mieyao.dream_phase = nil
+    start_search()
+    return
+  end
+
+  local function arrive_kezhan()
+    if not is_active() or Mieyao.state ~= "ENTER_DREAM" then return end
+    Mieyao.dream_phase = "CHECK_PILLOW"
+    Mieyao.has_pillow  = false
+    XYJ.log("INFO", "[Mieyao] 已抵南城客栈，检查背包是否已有黄粱枕...")
+    XYJ.sender.send("i")
+    set_timer("dream_check_pillow", 1.5, function()
+      if not is_active() or Mieyao.state ~= "ENTER_DREAM" or Mieyao.dream_phase ~= "CHECK_PILLOW" then return end
+      if Mieyao.has_pillow then
+        XYJ.log("OK", "[Mieyao] 检测到随身已有黄粱枕，直接进睡房入梦")
+        do_enter_sleep_room()
+      else
+        Mieyao.dream_phase = "BUYING"
+        XYJ.log("INFO", "[Mieyao] 未检测到黄粱枕，向店小二购买 -> buy pillow")
+        XYJ.sender.send("buy pillow")
+        set_timer("dream_after_buy", 1.5, function()
+          if is_active() and Mieyao.state == "ENTER_DREAM" and Mieyao.dream_phase == "BUYING" then
+            do_enter_sleep_room()
+          end
+        end)
+      end
+    end)
+  end
+
+  XYJ.log("INFO", string.format("[Mieyao] 目标【%s(%s)】位于【红楼一梦】-> 飞长安前往南城客栈买枕入梦", t.name, t.id))
+  safe_fly_go("changan", function(ok, reason)
+    if not is_active() or Mieyao.state ~= "ENTER_DREAM" then return end
+    if not ok then
+      Mieyao.dream_phase = nil
+      enter_wait_manual("飞往长安准备入梦失败: " .. tostring(reason))
+      return
+    end
+    XYJ.walker.walk({ "south", "east" }, function(ok2, r2)
+      if not is_active() or Mieyao.state ~= "ENTER_DREAM" then return end
+      if not ok2 then
+        Mieyao.dream_phase = nil
+        enter_wait_manual("前往南城客栈受阻: " .. tostring(r2))
+        return
+      end
+      arrive_kezhan()
+    end)
+  end)
+end
+
 goto_region = function()
   local t = Mieyao.target
   if not t or not is_active() then return end
   clear_timers()
 
   local route, src = resolve_route(t.region)
+  if route and route.entry_mode == "honglou_dream" then
+    enter_dream()
+    return
+  end
   if not route or not route.hub then
     enter_wait_manual("目标区域【" .. tostring(t.region) .. "】无常规直飞枢纽")
     return
@@ -712,10 +841,95 @@ XYJ.reg_trigger(tempRegexTrigger("(?:挣扎着抽动了几下就死了|阴阳界
   XYJ.runner.release("检测到角色死亡/阴阳界")
 end))
 
--- 6b. 龙宫避水咒背包探测
+-- 6b. 龙宫避水咒 & 红楼黄粱枕背包探测
 XYJ.reg_trigger(tempRegexTrigger("(?:避水咒|Bishui zhou|bishui zhou)", function()
   if Mieyao.check_bishui then
     Mieyao.has_bishui = true
+  end
+end))
+
+XYJ.reg_trigger(tempRegexTrigger("(?:黄粱枕|Huangliang zhen|huangliang zhen)", function()
+  if is_active() and Mieyao.state == "ENTER_DREAM" and Mieyao.dream_phase == "CHECK_PILLOW" then
+    Mieyao.has_pillow = true
+  end
+end))
+
+-- 6d. 红楼一梦入梦闭环触发器（买枕失败 / 客栈付房钱 / 睡眠冷却重试 / 成功入梦 / 普通醒来防卡死）
+XYJ.reg_trigger(tempRegexTrigger("(?:你身上没有那么多钱|你买不起|没有这样东西卖|你身上负重太高)", function()
+  if is_active() and Mieyao.state == "ENTER_DREAM" and Mieyao.dream_phase == "BUYING" then
+    clear_timers()
+    Mieyao.dream_phase = nil
+    enter_wait_manual("购买黄粱枕失败（现金不足、负重已满或无货）")
+  end
+end))
+
+XYJ.reg_trigger(tempRegexTrigger("后面是客人的卧房，不是本店的客人，不便打扰。", function()
+  if not is_active() or Mieyao.state ~= "ENTER_DREAM" or Mieyao.dream_phase ~= "ENTER_SLEEP" then return end
+  if Mieyao.dream_rent_tried then
+    clear_timers()
+    Mieyao.dream_phase = nil
+    enter_wait_manual("支付客栈房钱后仍被店小二拦阻（可能银两不足）")
+    return
+  end
+  Mieyao.dream_rent_tried = true
+  Mieyao.dream_phase = "PAYING_RENT"
+  if XYJ.walker then XYJ.walker.stop() end
+  XYJ.log("INFO", "[Mieyao] 被店小二拦阻，自动付 3 两银子住宿 -> give 3 silver to xiao er")
+  XYJ.sender.send("give 3 silver to xiao er")
+  set_timer("dream_reenter_sleep", 1.0, function()
+    if not is_active() or Mieyao.state ~= "ENTER_DREAM" then return end
+    Mieyao.dream_phase = "ENTER_SLEEP"
+    XYJ.walker.walk({ "east" }, function(ok_e, reason_e)
+      if not is_active() or Mieyao.state ~= "ENTER_DREAM" then return end
+      if not ok_e then
+        Mieyao.dream_phase = nil
+        enter_wait_manual("付房钱后仍无法进入客栈睡房: " .. tostring(reason_e))
+        return
+      end
+      Mieyao.dream_phase = "SLEEPING"
+      XYJ.log("INFO", "[Mieyao] 已进入客栈睡房，执行 sleep 等待黄粱枕入梦...")
+      XYJ.sender.send("sleep")
+    end)
+  end)
+end))
+
+XYJ.reg_trigger(tempRegexTrigger("^你刚睡过一觉", function()
+  if not is_active() or Mieyao.state ~= "ENTER_DREAM" or Mieyao.dream_phase ~= "SLEEPING" then return end
+  Mieyao.dream_sleep_retries = (Mieyao.dream_sleep_retries or 0) + 1
+  if Mieyao.dream_sleep_retries <= 7 then
+    XYJ.log("INFO", string.format("[Mieyao] 睡眠冷却中，15 秒后重试 sleep (%d/7)...", Mieyao.dream_sleep_retries))
+    set_timer("dream_sleep_retry", 15, function()
+      if is_active() and Mieyao.state == "ENTER_DREAM" and Mieyao.dream_phase == "SLEEPING" then
+        XYJ.sender.send("sleep")
+      end
+    end)
+  else
+    clear_timers()
+    Mieyao.dream_phase = nil
+    enter_wait_manual("等待睡眠冷却超时，未能入梦")
+  end
+end))
+
+XYJ.reg_trigger(tempRegexTrigger("(?:拥着黄粱枕，进入了梦的世界|荡悠悠三更梦\\s+-\\s+/d/ourhome/honglou/kat)", function()
+  if not is_active() or Mieyao.state ~= "ENTER_DREAM" then return end
+  clear_timers()
+  Mieyao.dream_phase = nil
+  XYJ.log("OK", "[Mieyao] 已借黄粱枕入梦抵达红楼一梦 (/d/ourhome/honglou/kat)，启动全区 35 步巡逻！")
+  set_timer("dream_start_search", 0.8, function()
+    if is_active() and Mieyao.state == "ENTER_DREAM" then
+      start_search()
+    end
+  end)
+end))
+
+XYJ.reg_trigger(tempRegexTrigger("^你一觉醒来，只觉精力充沛。", function()
+  if not is_active() or Mieyao.state ~= "ENTER_DREAM" or Mieyao.dream_phase ~= "SLEEPING" then return end
+  local cur_room = XYJ.walker and XYJ.walker.last_room or ""
+  if cur_room ~= "/d/ourhome/honglou/kat" then
+    clear_timers()
+    Mieyao.dream_phase = nil
+    XYJ.log("WARN", string.format("[Mieyao] 普通醒来但未能进入红楼一梦（当前房间：%s，可能未买到黄粱枕），立即切入人工寻怪", cur_room))
+    enter_wait_manual("睡眠结束但未触发黄粱枕入梦")
   end
 end))
 

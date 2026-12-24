@@ -182,4 +182,21 @@ return {
     patrol  = { "east", "west", "west", "south", "westup", "southwest", "northup", "westup", "northwest", "north", "northwest", "westup" },
     reverse = { "eastdown", "southeast", "south", "southeast", "eastdown", "southdown", "northeast", "eastdown", "north", "east", "east", "west" },
   },
+  ["红楼一梦"] = { -- 19/19 非安全房 (100.0%) | 35 步（黄粱枕入梦至 kat，起终点均为室外房）
+    hub        = "changan",
+    entry_mode = "honglou_dream",
+    anchor     = "/d/ourhome/honglou/kat",
+    patrol     = {
+      "up", "south", "east", "west", "north", "west", "east", "north", "east", "west",
+      "north", "west", "east", "east", "west", "enter", "out", "north", "north", "east",
+      "west", "north", "east", "west", "west", "east", "up", "down", "north", "down",
+      "up", "north", "backyard", "frontyard", "south",
+    },
+    reverse    = {
+      "north", "backyard", "frontyard", "south", "down", "up", "south", "up", "down", "west",
+      "east", "east", "west", "south", "east", "west", "south", "south", "enter", "out",
+      "east", "west", "west", "east", "south", "east", "west", "south", "west", "east",
+      "south", "east", "west", "north", "down",
+    },
+  },
 }
