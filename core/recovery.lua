@@ -11,6 +11,8 @@ local Recovery = {
   charging_mana   = false,
   force_capped    = false,
   mana_capped     = false,
+  heal_kee_capped = false,
+  heal_sen_capped = false,
   last_action     = nil,
   last_val        = nil,
   stall_count     = 0,
@@ -44,9 +46,11 @@ local function reset_state()
   Recovery.watchdog_hits  = 0
   Recovery.charging_force = false
   Recovery.charging_mana  = false
-  Recovery.force_capped   = false
-  Recovery.mana_capped    = false
-  Recovery.last_action    = nil
+  Recovery.force_capped    = false
+  Recovery.mana_capped     = false
+  Recovery.heal_kee_capped = false
+  Recovery.heal_sen_capped = false
+  Recovery.last_action     = nil
   Recovery.last_val       = nil
   Recovery.stall_count    = 0
 end
@@ -101,8 +105,8 @@ end
 function Recovery.needs_recovery()
   local d = XYJ.status.data
   if d.eff_kee <= 0 then return false end
-  if d.kee_eff_pct < Recovery.cfg.eff_heal_pct then return true, "heal_kee" end
-  if d.sen_eff_pct < Recovery.cfg.eff_heal_pct then return true, "heal_sen" end
+  if not Recovery.heal_kee_capped and d.kee_eff_pct < Recovery.cfg.eff_heal_pct then return true, "heal_kee" end
+  if not Recovery.heal_sen_capped and d.sen_eff_pct < Recovery.cfg.eff_heal_pct then return true, "heal_sen" end
   if d.kee < d.eff_kee * Recovery.cfg.kee_pct then return true, "recover" end
   if d.sen < d.eff_sen * Recovery.cfg.sen_pct then return true, "refresh" end
 
@@ -168,6 +172,30 @@ local function check_stall(d)
     else
       Recovery.stall_count = 0
     end
+  elseif Recovery.last_action == "heal_kee" then
+    if (d.eff_kee or 0) <= (Recovery.last_val or 0) then
+      Recovery.stall_count = Recovery.stall_count + 1
+      if Recovery.stall_count >= 2 then
+        Recovery.heal_kee_capped = true
+        Recovery.stall_count = 0
+        XYJ.log("WARN", string.format("[Recovery] 气血上限连续 2 次 exert heal 无增长 (%d/%d%%)，放弃继续疗伤并推进后续恢复",
+          d.eff_kee or 0, d.kee_eff_pct or 0))
+      end
+    else
+      Recovery.stall_count = 0
+    end
+  elseif Recovery.last_action == "heal_sen" then
+    if (d.eff_sen or 0) <= (Recovery.last_val or 0) then
+      Recovery.stall_count = Recovery.stall_count + 1
+      if Recovery.stall_count >= 2 then
+        Recovery.heal_sen_capped = true
+        Recovery.stall_count = 0
+        XYJ.log("WARN", string.format("[Recovery] 精神上限连续 2 次 exert heal 无增长 (%d/%d%%)，放弃继续疗伤并推进后续恢复",
+          d.eff_sen or 0, d.sen_eff_pct or 0))
+      end
+    else
+      Recovery.stall_count = 0
+    end
   end
   Recovery.last_action = nil
   Recovery.last_val = nil
@@ -188,6 +216,8 @@ local function step(d)
 
   if reason == "heal_kee" or reason == "heal_sen" then
     if d.force >= 50 then
+      Recovery.last_action = reason
+      Recovery.last_val    = (reason == "heal_kee") and (d.eff_kee or 0) or (d.eff_sen or 0)
       XYJ.sender.send("exert heal")
       schedule_hp(2.5)
     else

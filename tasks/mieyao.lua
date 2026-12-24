@@ -1,10 +1,11 @@
 -- ~/xyj-bot/tasks/mieyao.lua
 -- 袁天罡 / 李靖灭妖模块（复用 mp_routes + mieyao_routes 全覆盖路由，支持双轮复扫、WAIT_MANUAL 保活与起飞自愈）
 local Mieyao = {
-  state        = "IDLE", -- IDLE / TO_NPC / ASKING / TO_REGION / SEARCH / WAIT_MANUAL / FIGHT / RECOVER / WAIT_CD / CANCELING
+  state        = "IDLE", -- IDLE / TO_NPC / ASKING / TO_REGION / SEARCH / WAIT_MANUAL / FIGHT / WAIT_WAKEUP / RECOVER / WAIT_CD / CANCELING / AUTO_CANCELING
   profile      = nil,    -- "ytg" or "lijing"
   loop_mode    = false,
   round_settled = false,
+  consec_aborts = 0,
   target       = nil,    -- { name = "...", id = "...", region = "..." }
   timers       = {},
   search_steps = 0,
@@ -115,6 +116,7 @@ end
 
 -- 前向声明
 local goto_npc, ask_quest, goto_region, start_search, enter_wait_manual, engage_target, enter_recover
+local enter_recover_and_requeue, auto_cancel_and_reask, enter_wait_wakeup
 
 -- 起飞状态自愈重试（最多 2 次）：覆盖 low_sen / low_kee / low_mana / busy / 战斗中
 local function safe_fly_go(hub, on_done, attempt)
@@ -421,6 +423,7 @@ engage_target = function()
   XYJ.combat.engage(t.id, { kill_mode = true, follow = true }, function(ok, reason)
     if not is_active() then return end
     if ok then
+      Mieyao.consec_aborts = 0
       if not Mieyao.round_settled and Mieyao.state == "FIGHT" then
         Mieyao.round_settled = true
         set_timer("post_kill_rec", 1.0, function()
@@ -429,8 +432,80 @@ engage_target = function()
       end
     else
       if Mieyao.state ~= "FIGHT" then return end
-      XYJ.log("WARN", "[Mieyao] 战斗中止 (" .. tostring(reason) .. ")，已暂停交还人工")
-      XYJ.runner.release("战斗中止: " .. tostring(reason))
+      local r = tostring(reason or "")
+      local is_unconscious = (r == "自身昏迷")
+      local is_escaped = (r == "目标已逃遁离场" or r == "目标已超时逃遁消失" or r == "目标无效或无法攻击")
+      if Mieyao.loop_mode and (is_unconscious or is_escaped) then
+        Mieyao.consec_aborts = (Mieyao.consec_aborts or 0) + 1
+        if Mieyao.consec_aborts >= 3 then
+          XYJ.log("WARN", string.format("[Mieyao] 连续异常中止已达 %d 次（最新：%s），触发熔断停机并交还人工",
+            Mieyao.consec_aborts, r))
+          XYJ.runner.release("连续异常熔断: " .. r)
+          return
+        end
+        if is_unconscious then
+          enter_wait_wakeup()
+        else
+          XYJ.log("WARN", string.format("[Mieyao] 检测到目标离场/失效（%s，连续异常 %d/3），准备先疗伤再回 NPC 清旧单续跑...",
+            r, Mieyao.consec_aborts))
+          set_timer("abort_rec", 1.2, function()
+            if is_active() then enter_recover_and_requeue(r) end
+          end)
+        end
+        return
+      end
+      XYJ.log("WARN", "[Mieyao] 战斗中止 (" .. r .. ")，已暂停交还人工")
+      XYJ.runner.release("战斗中止: " .. r)
+    end
+  end)
+end
+
+auto_cancel_and_reask = function()
+  local p = active_profile()
+  if not p or not is_active() then return end
+  goto_npc(function()
+    if not is_active() then return end
+    clear_timers()
+    Mieyao.state = "AUTO_CANCELING"
+    XYJ.log("INFO", string.format("[Mieyao] 已返回 NPC，自动清理旧单 -> ask %s about cancel", p.npc_id))
+    XYJ.sender.send("ask " .. p.npc_id .. " about cancel")
+    set_timer("auto_cancel_timeout", 5, function()
+      if is_active() and Mieyao.state == "AUTO_CANCELING" then
+        XYJ.log("WARN", "[Mieyao] 自动取消超时未收到预期回执，直接尝试重新领取任务...")
+        ask_quest()
+      end
+    end)
+  end)
+end
+
+enter_recover_and_requeue = function(reason_label)
+  if not is_active() then return end
+  clear_timers()
+  Mieyao.state = "RECOVER"
+  Mieyao.target = nil
+  XYJ.log("INFO", string.format("[Mieyao] %s -> 强制先执行状态恢复与疗伤...", tostring(reason_label or "异常恢复")))
+  XYJ.recovery.start(function()
+    if not is_active() then return end
+    if Mieyao.loop_mode then
+      auto_cancel_and_reask()
+    else
+      XYJ.runner.release("恢复完成")
+    end
+  end)
+end
+
+enter_wait_wakeup = function()
+  if not is_active() then return end
+  clear_timers()
+  if XYJ.walker then XYJ.walker.stop() end
+  Mieyao.state = "WAIT_WAKEUP"
+  Mieyao.target = nil
+  XYJ.log("WARN", string.format("[Mieyao] 自身昏迷（连续异常 %d/3），切入【等待苏醒】挂起态（最长等待 120 秒）...",
+    Mieyao.consec_aborts or 1))
+  set_timer("wakeup_timeout", 120, function()
+    if is_active() and Mieyao.state == "WAIT_WAKEUP" then
+      XYJ.log("WARN", "[Mieyao] 等待昏迷苏醒超时（120 秒），已熔断停机交还人工")
+      XYJ.runner.release("等待昏迷苏醒超时")
     end
   end)
 end
@@ -485,6 +560,7 @@ function Mieyao.start(profile_key, mode)
   Mieyao.loop_mode          = (mode == "loop")
   Mieyao.target             = nil
   Mieyao.spawn_fail_retries = 0
+  Mieyao.consec_aborts      = 0
 
   XYJ.log("OK", string.format("[Mieyao] 启动 %s（模式：%s）",
     p.label, Mieyao.loop_mode and "循环" or "单次"))
@@ -602,13 +678,38 @@ XYJ.reg_trigger(tempRegexTrigger("(?:袁天罡说道：在下不是请您去收�
   XYJ.runner.release("存在未完成任务")
 end))
 
--- 6. 取消任务确认
-XYJ.reg_trigger(tempRegexTrigger("(?:袁天罡说道：既然力有未逮，这次便作罢吧|李靖说道：你既然无力收服|李靖说道：那个畜生已经跑了，这次就算了。)", function()
-  if is_active() then
+-- 6. 取消任务确认（兼容人工取消与自动离场/昏迷清旧单续跑）
+XYJ.reg_trigger(tempRegexTrigger("(?:袁天罡说道：既然力有未逮，这次便作罢吧|李靖说道：你既然无力收服|李靖说道：那个畜生已经跑了，这次就算了。|李靖说道：你没有在杀妖，来凑什么热闹！|你并没有领)", function()
+  if not is_active() then return end
+  if Mieyao.state == "AUTO_CANCELING" then
+    clear_timers()
+    Mieyao.stats.canceled = Mieyao.stats.canceled + 1
+    XYJ.log("OK", "[Mieyao] 旧单已自动清理，1.2 秒后继续领取下一轮任务...")
+    set_timer("reask_after_cancel", 1.2, ask_quest)
+  else
     Mieyao.stats.canceled = Mieyao.stats.canceled + 1
     XYJ.log("OK", "[Mieyao] 灭妖任务已取消")
     XYJ.runner.release("任务已取消")
   end
+end))
+
+-- 6c. 昏迷苏醒自动恢复续跑 + 死亡/进入阴阳界熔断
+XYJ.reg_trigger(tempRegexTrigger("慢慢地你终于又有了知觉", function()
+  if not is_active() or Mieyao.state ~= "WAIT_WAKEUP" then return end
+  clear_timers()
+  XYJ.log("OK", "[Mieyao] 检测到昏迷已苏醒，2 秒后强制疗伤恢复并续跑...")
+  set_timer("wakeup_recover", 2.0, function()
+    if is_active() and Mieyao.state == "WAIT_WAKEUP" then
+      enter_recover_and_requeue("昏迷已苏醒")
+    end
+  end)
+end))
+
+XYJ.reg_trigger(tempRegexTrigger("(?:挣扎着抽动了几下就死了|阴阳界)", function()
+  if not is_active() or Mieyao.state ~= "WAIT_WAKEUP" then return end
+  clear_timers()
+  XYJ.log("WARN", "[Mieyao] 昏迷期间检测到角色死亡/进入阴阳界，立即熔断停机并交还人工！")
+  XYJ.runner.release("检测到角色死亡/阴阳界")
 end))
 
 -- 6b. 龙宫避水咒背包探测
@@ -636,6 +737,7 @@ XYJ.reg_trigger(tempRegexTrigger("你得到了(.+)点武学经验和(.+)点潜�
   if not is_active() then return end
   if Mieyao.state ~= "FIGHT" and Mieyao.state ~= "SEARCH" and Mieyao.state ~= "WAIT_MANUAL" then return end
   Mieyao.round_settled = true
+  Mieyao.consec_aborts = 0
   Mieyao.state = "RECOVER"
   if XYJ.combat and XYJ.combat.active then XYJ.combat.stop("任务已结算") end
   Mieyao.stats.killed = Mieyao.stats.killed + 1

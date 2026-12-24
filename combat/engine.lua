@@ -15,6 +15,7 @@ local Combat = {
   moved_after_flee = false,
   cd_until         = {},
   last_cmd         = nil,
+  last_emergency_ts = 0,
   custom_moves     = {},
   cfg = {
     tick_sec        = 1.2,
@@ -139,6 +140,7 @@ local function finish(ok, reason)
   Combat.stop_on_stun     = false
   Combat.cb               = nil
   Combat.last_cmd         = nil
+  Combat.last_emergency_ts = 0
   Combat.flee_grace_until = 0
 
   if was_follow then
@@ -270,6 +272,7 @@ function Combat.engage(target_id, opts, cb)
   Combat.flee_grace_until = 0
   Combat.moved_after_flee = false
   Combat.last_cmd         = nil
+  Combat.last_emergency_ts = 0
 
   local t_now = now()
   for k, ts in pairs(Combat.cd_until) do
@@ -387,9 +390,13 @@ XYJ.reg_trigger(tempRegexTrigger("^(?:这里没有 .+|对方已经是鬼了|.+�
   finish(false, "目标无效或无法攻击")
 end))
 
-XYJ.reg_trigger(tempRegexTrigger("(?:身子一晃，变成一股青烟散去了。|窜了几窜就不见了。)", function()
+XYJ.reg_trigger(tempRegexTrigger(
+  "(?:身子一晃，变成一股青烟散去了。|窜了几窜就不见了。|" ..
+  "大鹏鸟往下一扑抓住.+，双翅一振，顿时冲上云霄，无影无踪了！|" ..
+  "冷笑一声：“这点本事也敢来降妖？饶你一命！”)",
+function()
   if Combat.active then
-    finish(false, "目标已超时逃遁消失")
+    finish(false, "目标已逃遁离场")
   end
 end))
 
@@ -397,9 +404,16 @@ XYJ.reg_trigger(tempRegexTrigger("^这里(?:不能施用外功|不准念咒文)�
   if Combat.active then finish(false, "当前处于安全区，无法战斗") end
 end))
 
-XYJ.reg_trigger(tempRegexTrigger("^(?:你的眼前一黑，接着什么也不知道了|看来该找机会逃跑了)", function()
+XYJ.reg_trigger(tempRegexTrigger("^你的眼前一黑，接着什么也不知道了", function()
   if Combat.active then
-    XYJ.log("WARN", "[Combat] 检测到自身昏迷或触发逃跑，立即中止战斗辅助！")
+    XYJ.log("WARN", "[Combat] 检测到自身昏迷，立即中止战斗辅助！")
+    finish(false, "自身昏迷")
+  end
+end))
+
+XYJ.reg_trigger(tempRegexTrigger("^看来该找机会逃跑了", function()
+  if Combat.active then
+    XYJ.log("WARN", "[Combat] 检测到触发逃跑，立即中止战斗辅助！")
     finish(false, "自身危急/已逃跑")
   end
 end))
@@ -408,10 +422,27 @@ XYJ.events.on("hp:updated", function(d)
   if not Combat.active then return end
   local kee_r = (d.eff_kee > 0) and (d.kee / d.eff_kee) or 1
   local sen_r = (d.eff_sen > 0) and (d.sen / d.eff_sen) or 1
-  if d.kee_eff_pct < Combat.cfg.danger_eff or d.sen_eff_pct < Combat.cfg.danger_eff
-     or kee_r < Combat.cfg.danger_pct or sen_r < Combat.cfg.danger_pct then
+  local danger_kee = (kee_r < Combat.cfg.danger_pct) or (d.kee_eff_pct < 50 and kee_r < 0.90)
+  local danger_sen = (sen_r < Combat.cfg.danger_pct) or (d.sen_eff_pct < 50 and sen_r < 0.90)
+
+  if danger_kee or danger_sen or d.kee_eff_pct < Combat.cfg.danger_eff or d.sen_eff_pct < Combat.cfg.danger_eff then
     XYJ.log("WARN", string.format("[Combat] 血/神告急 (气血%.0f%%/上限%d%%，精神%.0f%%/上限%d%%)！请注意接管或逃跑",
       kee_r * 100, d.kee_eff_pct, sen_r * 100, d.sen_eff_pct))
+  end
+
+  local t = now()
+  if (t - (Combat.last_emergency_ts or 0)) >= 2.5 and (d.force or 0) >= 50 then
+    if danger_kee then
+      Combat.last_emergency_ts = t
+      Combat.busy_until = math.max(Combat.busy_until, t + 1.2)
+      XYJ.log("INFO", "[Combat] 战中保命：瞬发 exert recover")
+      XYJ.sender.send("exert recover", true)
+    elseif danger_sen then
+      Combat.last_emergency_ts = t
+      Combat.busy_until = math.max(Combat.busy_until, t + 1.2)
+      XYJ.log("INFO", "[Combat] 战中保命：瞬发 exert refresh")
+      XYJ.sender.send("exert refresh", true)
+    end
   end
 end)
 
