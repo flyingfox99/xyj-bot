@@ -147,11 +147,12 @@ return {
     patrol  = { "northup", "northeast", "northeast", "north", "northwest", "southeast", "south", "southwest", "southwest", "southdown", "southeast", "eastdown", "eastdown", "southeast", "southwest", "southeast", "southdown", "southeast" },
     reverse = { "northwest", "northup", "northwest", "northeast", "northwest", "westup", "westup", "northwest", "northup", "northeast", "northeast", "north", "northwest", "southeast", "south", "southwest", "southwest", "southdown" },
   },
-  ["无底洞"] = { -- 15/47 (31.9%) | 22 步
-    hub     = "wudidong",
-    anchor  = "/d/qujing/wudidong/firemount-wudidong2",
-    patrol  = { "eastdown", "westup", "southdown", "southwest", "west", "north", "south", "south", "south", "north", "north", "west", "north", "south", "south", "north", "west", "north", "south", "south", "north", "west" },
-    reverse = { "east", "south", "north", "north", "south", "east", "south", "north", "north", "south", "east", "south", "south", "north", "north", "north", "south", "east", "northeast", "northup", "eastdown", "westup" },
+  ["无底洞"] = { -- 15 地表 + 11 洞内 = 26/26 (100.0%) | 地表 23 步停靠后殿 + WUDIDONG_CAVE 自动推像进洞
+    hub           = "wudidong",
+    anchor        = "/d/qujing/wudidong/firemount-wudidong2",
+    patrol        = { "eastdown", "westup", "southdown", "southwest", "west", "north", "south", "west", "north", "south", "south", "north", "west", "north", "south", "south", "north", "west", "east", "east", "east", "south", "south" },
+    reverse       = { "north", "north", "west", "west", "west", "east", "south", "north", "north", "south", "east", "south", "north", "north", "south", "east", "north", "south", "east", "northeast", "northup", "eastdown", "westup" },
+    cave_fallback = "wudidong_statue",
   },
   ["小西天"] = { -- 19/19 (100.0%) | 29 步
     hub     = "xiaoxitian",

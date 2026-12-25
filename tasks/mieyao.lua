@@ -1,7 +1,7 @@
 -- ~/xyj-bot/tasks/mieyao.lua
 -- 袁天罡 / 李靖灭妖模块（复用 mp_routes + mieyao_routes 全覆盖路由，支持双轮复扫、WAIT_MANUAL 保活与起飞自愈）
 local Mieyao = {
-  state        = "IDLE", -- IDLE / TO_NPC / ASKING / TO_REGION / ENTER_DREAM / SEARCH / WESTWAY_CAVE / WAIT_MANUAL / FIGHT / WAIT_WAKEUP / RECOVER / WAIT_CD / CANCELING / AUTO_CANCELING
+  state        = "IDLE", -- IDLE / TO_NPC / ASKING / TO_REGION / ENTER_DREAM / SEARCH / WESTWAY_CAVE / WUDIDONG_CAVE / WAIT_MANUAL / FIGHT / WAIT_WAKEUP / RECOVER / WAIT_CD / CANCELING / AUTO_CANCELING
   profile      = nil,    -- "ytg" or "lijing"
   loop_mode    = false,
   round_settled = false,
@@ -21,6 +21,9 @@ local Mieyao = {
   cave_break_count = 0,
   cave_on_open     = nil,
   cave_fallback_cb = nil,
+  wdd_phase        = nil,
+  wdd_push_count   = 0,
+  wdd_heal_waits   = 0,
   stats        = { killed = 0, canceled = 0 },
   cfg = {
     max_search_steps = 45,  -- 单区域自动搜图上限，超出暂停交由人工
@@ -34,26 +37,43 @@ local MP_ROUTE_ALIASES = {
   ["玉华县"] = "玉华府",
 }
 
--- 室内房 -> 1~3 步退至最近室外房（红楼一梦 + 长安城西隐藏山洞，室外房可直接 fly）
+-- 室内房 -> 1~4 步退至最近室外房（红楼一梦 + 长安城西隐藏山洞 + 无底洞地表/洞内，室外房可直接 fly）
 local INDOOR_TO_OUTDOORS = {
-  ["/d/ourhome/honglou/cglaem"]     = { "west" },
-  ["/d/ourhome/honglou/dream"]      = { "east" },
-  ["/d/ourhome/honglou/wow"]        = { "west", "south" },
-  ["/d/ourhome/honglou/yard1"]      = { "south" },
-  ["/d/ourhome/honglou/village"]    = { "north" },
-  ["/d/ourhome/honglou/cottage"]    = { "out", "north" },
-  ["/d/ourhome/honglou/yard2"]      = { "south" },
-  ["/d/ourhome/honglou/lihuashu"]   = { "west", "south" },
-  ["/d/ourhome/honglou/miner"]      = { "east", "south" },
-  ["/d/ourhome/honglou/none"]       = { "down" },
-  ["/d/ourhome/honglou/main"]       = { "north" },
-  ["/d/ourhome/honglou/maineast"]   = { "west", "north" },
-  ["/d/ourhome/honglou/mainwest"]   = { "east", "north" },
-  ["/d/ourhome/honglou/fairyplace"] = { "down", "north" },
-  ["/d/ourhome/honglou/cool"]       = { "up" },
-  ["/d/westway/lu1"]                = { "south" },
-  ["/d/westway/lu2"]                = { "south", "south" },
-  ["/d/westway/lu3"]                = { "south", "south", "south" },
+  ["/d/ourhome/honglou/cglaem"]        = { "west" },
+  ["/d/ourhome/honglou/dream"]         = { "east" },
+  ["/d/ourhome/honglou/wow"]           = { "west", "south" },
+  ["/d/ourhome/honglou/yard1"]         = { "south" },
+  ["/d/ourhome/honglou/village"]       = { "north" },
+  ["/d/ourhome/honglou/cottage"]       = { "out", "north" },
+  ["/d/ourhome/honglou/yard2"]         = { "south" },
+  ["/d/ourhome/honglou/lihuashu"]      = { "west", "south" },
+  ["/d/ourhome/honglou/miner"]         = { "east", "south" },
+  ["/d/ourhome/honglou/none"]          = { "down" },
+  ["/d/ourhome/honglou/main"]          = { "north" },
+  ["/d/ourhome/honglou/maineast"]      = { "west", "north" },
+  ["/d/ourhome/honglou/mainwest"]      = { "east", "north" },
+  ["/d/ourhome/honglou/fairyplace"]    = { "down", "north" },
+  ["/d/ourhome/honglou/cool"]          = { "up" },
+  ["/d/westway/lu1"]                   = { "south" },
+  ["/d/westway/lu2"]                   = { "south", "south" },
+  ["/d/westway/lu3"]                   = { "south", "south", "south" },
+  -- 无底洞地表 7 间室内房
+  ["/d/qujing/wudidong/dibaohouse"]    = { "south" },
+  ["/d/qujing/wudidong/shop"]          = { "north" },
+  ["/d/qujing/wudidong/smithy"]        = { "south" },
+  ["/d/qujing/wudidong/xuetang"]       = { "south" },
+  ["/d/qujing/wudidong/zhanghome"]     = { "north" },
+  ["/d/qujing/wudidong/temple-qiandian"] = { "north" },
+  ["/d/qujing/wudidong/temple-houdian"]  = { "north", "north" },
+  -- 无底洞洞内 8 间室内房
+  ["/d/qujing/wudidong/shanlu1"]       = { "southwest", "southup" },
+  ["/d/qujing/wudidong/shanlu2"]       = { "southup" },
+  ["/d/qujing/wudidong/dong1"]         = { "up" },
+  ["/d/qujing/wudidong/dong2"]         = { "south", "up" },
+  ["/d/qujing/wudidong/kitchen"]       = { "east", "south", "up" },
+  ["/d/qujing/wudidong/square2"]       = { "south", "south", "up" },
+  ["/d/qujing/wudidong/guanjia"]       = { "east", "south", "south", "up" },
+  ["/d/qujing/wudidong/houdong"]       = { "south", "south", "south", "up" },
 }
 
 local function resolve_route(region_name)
@@ -144,6 +164,9 @@ local function shutdown(reason)
   Mieyao.cave_break_count    = 0
   Mieyao.cave_on_open        = nil
   Mieyao.cave_fallback_cb    = nil
+  Mieyao.wdd_phase           = nil
+  Mieyao.wdd_push_count      = 0
+  Mieyao.wdd_heal_waits      = 0
   if XYJ.fly      then XYJ.fly.cancel() end
   if XYJ.walker   then XYJ.walker.stop() end
   if XYJ.combat   and XYJ.combat.active then XYJ.combat.stop("灭妖模块退出") end
@@ -153,7 +176,7 @@ local function shutdown(reason)
 end
 
 -- 前向声明
-local goto_npc, ask_quest, goto_region, enter_dream, start_search, enter_westway_cave, start_break_tielong, enter_wait_manual, engage_target, enter_recover
+local goto_npc, ask_quest, goto_region, enter_dream, start_search, enter_westway_cave, start_break_tielong, enter_wudidong_cave, try_push_statue, enter_wait_manual, engage_target, enter_recover
 local enter_recover_and_requeue, auto_cancel_and_reask, enter_wait_wakeup
 
 -- 起飞状态自愈重试（最多 2 次）：覆盖 low_sen / low_kee / low_mana / busy / 战斗中
@@ -498,6 +521,66 @@ enter_westway_cave = function(on_fallback_pass2)
   end)
 end
 
+try_push_statue = function()
+  if not is_active() or Mieyao.state ~= "WUDIDONG_CAVE" or Mieyao.wdd_phase ~= "PUSHING" then return end
+
+  -- 气血 / 精神 / 内力安全护栏：绝不残血硬推
+  local d = XYJ.status and XYJ.status.data or nil
+  if d and d.max_kee and d.max_kee > 0 then
+    local force = d.force or 0
+    local low_kee = (d.kee or 0) < d.max_kee * 0.55 or (d.eff_kee or d.max_kee) < d.max_kee * 0.65
+    local low_sen = d.max_sen and d.max_sen > 0 and ((d.sen or 0) < d.max_sen * 0.55)
+    if force < 150 then
+      Mieyao.wdd_phase = nil
+      enter_wait_manual("无底洞后殿推像前内力低于 150，停止硬推以防砸晕")
+      return
+    end
+    if low_kee or low_sen then
+      Mieyao.wdd_heal_waits = (Mieyao.wdd_heal_waits or 0) + 1
+      if Mieyao.wdd_heal_waits > 6 then
+        Mieyao.wdd_phase = nil
+        enter_wait_manual("无底洞后殿推像前气血/精神持续偏低，停止硬推")
+        return
+      end
+      XYJ.log("INFO", "[Mieyao] 推像前气血/精神偏低，先执行疗伤与恢复...")
+      XYJ.sender.send("exert heal")
+      XYJ.sender.send("exert recover")
+      XYJ.sender.send("exert refresh")
+      XYJ.sender.send("hp")
+      set_timer("wdd_push_tick", 2.5, try_push_statue)
+      return
+    end
+  end
+
+  Mieyao.wdd_heal_waits = 0
+  Mieyao.wdd_push_count = (Mieyao.wdd_push_count or 0) + 1
+  if Mieyao.wdd_push_count > 12 then
+    Mieyao.wdd_phase = nil
+    enter_wait_manual("无底洞后殿连续 push statue 12 次均未推开")
+    return
+  end
+
+  XYJ.log("INFO", string.format("[Mieyao] 无底洞后殿尝试 push statue（第 %d/12 次）...", Mieyao.wdd_push_count))
+  XYJ.sender.send("push statue")
+  set_timer("wdd_push_timeout", 4.5, function()
+    if is_active() and Mieyao.state == "WUDIDONG_CAVE" and Mieyao.wdd_phase == "PUSHING" then
+      try_push_statue()
+    end
+  end)
+end
+
+enter_wudidong_cave = function()
+  if not is_active() or not Mieyao.target then return end
+  clear_timers()
+  Mieyao.state          = "WUDIDONG_CAVE"
+  Mieyao.wdd_phase      = "PUSHING"
+  Mieyao.wdd_push_count = 0
+  Mieyao.wdd_heal_waits = 0
+  XYJ.log("INFO", "[Mieyao] 无底洞地表 15 房未遇目标，在后殿启动 push statue 自动疗伤进洞搜怪（上限 12 次）...")
+  XYJ.sender.send("hp")
+  set_timer("wdd_push_tick", 0.6, try_push_statue)
+end
+
 start_search = function()
   if not is_active() or not Mieyao.target then return end
   clear_timers()
@@ -539,6 +622,8 @@ start_search = function()
         if ok1 then
           if route.cave_fallback == "westway_tielong" then
             enter_westway_cave(run_pass2)
+          elseif route.cave_fallback == "wudidong_statue" then
+            enter_wudidong_cave()
           else
             run_pass2()
           end
@@ -628,6 +713,9 @@ engage_target = function()
   Mieyao.cave_phase       = nil
   Mieyao.cave_on_open     = nil
   Mieyao.cave_fallback_cb = nil
+  Mieyao.wdd_phase        = nil
+  Mieyao.wdd_push_count   = 0
+  Mieyao.wdd_heal_waits   = 0
   Mieyao.state            = "FIGHT"
   Mieyao.round_settled    = false
   local t = Mieyao.target
@@ -1060,10 +1148,64 @@ XYJ.reg_trigger(tempRegexTrigger("(?:铁栏杆的缝隙足够一个人钻出去�
   end
 end))
 
+-- 6f. 无底洞后殿 push statue 自动疗伤重试与洞内 11 房安全搜怪闭环
+XYJ.reg_trigger(tempRegexTrigger("房顶落下一堆砖瓦，正砸在你的头顶", function()
+  if not is_active() or Mieyao.state ~= "WUDIDONG_CAVE" or Mieyao.wdd_phase ~= "PUSHING" then return end
+  clear_timers()
+  Mieyao.wdd_phase = "HEALING"
+  XYJ.log("WARN", string.format("[Mieyao] 后殿 push statue 被砖瓦砸伤（第 %d/12 次），执行疗伤与恢复，2.5 秒后重试...",
+    Mieyao.wdd_push_count or 0))
+  XYJ.sender.send("exert heal")
+  XYJ.sender.send("exert heal")
+  XYJ.sender.send("exert recover")
+  XYJ.sender.send("exert refresh")
+  XYJ.sender.send("hp")
+  set_timer("wdd_push_tick", 2.5, function()
+    if is_active() and Mieyao.state == "WUDIDONG_CAVE" and Mieyao.wdd_phase == "HEALING" then
+      Mieyao.wdd_phase = "PUSHING"
+      try_push_statue()
+    end
+  end)
+end))
+
+XYJ.reg_trigger(tempRegexTrigger("费尽九牛二虎之力，也动不得分毫", function()
+  if not is_active() or Mieyao.state ~= "WUDIDONG_CAVE" or Mieyao.wdd_phase ~= "PUSHING" then return end
+  clear_timers()
+  Mieyao.wdd_phase = nil
+  enter_wait_manual("臂力不足，无法推动无底洞后殿菩萨像")
+end))
+
+XYJ.reg_trigger(tempRegexTrigger("(?:纵身一跃，跳了进去，大洞随即又合上了|掐指念句咒语，借土遁走了|山腹\\s+-\\s+/d/qujing/wudidong/shanlu1)", function()
+  if not is_active() or Mieyao.state ~= "WUDIDONG_CAVE" then return end
+  if Mieyao.wdd_phase ~= "PUSHING" and Mieyao.wdd_phase ~= "HEALING" then return end
+  clear_timers()
+  Mieyao.wdd_phase = "SEARCH_CAVE"
+  XYJ.log("OK", "[Mieyao] 已进入无底洞山腹 (shanlu1)，0.8 秒后开始巡逻洞内 11 间安全房...")
+  set_timer("wdd_post_enter", 0.8, function()
+    if not is_active() or Mieyao.state ~= "WUDIDONG_CAVE" or Mieyao.wdd_phase ~= "SEARCH_CAVE" then return end
+    local cave_steps = {
+      "southwest", "southup", "southup", "westup",
+      "dive dong",
+      "north", "west", "east", "north", "west", "east", "north",
+      -- 止步于 houdong（严禁北进 tang-gate 招惹护殿妖），未遇目标则顺路退回 dong 室外
+      "south", "south", "south", "up",
+    }
+    XYJ.walker.walk(cave_steps, function(okc, rc)
+      if not is_active() or Mieyao.state ~= "WUDIDONG_CAVE" then return end
+      Mieyao.wdd_phase = nil
+      if okc then
+        enter_wait_manual("无底洞地表 15 房 + 洞内 11 房均未遇目标（已退回山顶室外）")
+      else
+        enter_wait_manual("无底洞洞内巡逻中断: " .. tostring(rc))
+      end
+    end)
+  end)
+end))
+
 -- 7. 房间物件栏实时侦测目标妖怪（自动搜图、隐藏洞或 WAIT_MANUAL 人工寻怪均自动接管）
 XYJ.reg_trigger(tempRegexTrigger("^  .+\\(([A-Za-z0-9_ -]+)\\)", function()
   if not is_active() or not Mieyao.target then return end
-  if Mieyao.state ~= "SEARCH" and Mieyao.state ~= "TO_REGION" and Mieyao.state ~= "WESTWAY_CAVE" and Mieyao.state ~= "WAIT_MANUAL" then return end
+  if Mieyao.state ~= "SEARCH" and Mieyao.state ~= "TO_REGION" and Mieyao.state ~= "WESTWAY_CAVE" and Mieyao.state ~= "WUDIDONG_CAVE" and Mieyao.state ~= "WAIT_MANUAL" then return end
   local seen_id = matches[2]:lower():gsub("^%s+", ""):gsub("%s+$", "")
   if seen_id == Mieyao.target.id then
     if Mieyao.state == "WAIT_MANUAL" then
