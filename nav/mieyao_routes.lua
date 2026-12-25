@@ -8,12 +8,19 @@ return {
     patrol  = { "down", "up", "up", "down", "east", "south", "north", "north", "east", "west", "up", "down", "south", "east", "north", "south", "east", "east", "west", "north", "south", "west", "west", "west", "north", "north", "west", "east", "east", "east", "west", "west", "south", "south", "south", "west", "east", "east", "down", "up", "north", "south", "west", "south", "east", "west", "west", "up", "north", "south", "south", "north", "west", "east", "east", "east", "west", "west", "up", "east", "west", "north", "south", "south", "north", "up", "down", "west", "east", "down", "down", "east", "south", "east", "west", "west", "east", "south", "west", "south", "north", "west", "east", "northwest", "east", "west", "north", "south", "southeast", "east", "north", "north", "north", "north", "west", "north", "south", "south", "down", "up", "north", "west", "north", "south", "south", "south", "east", "west", "north", "north", "west", "north", "south", "west", "east", "south", "east", "west", "southeast", "west", "east", "south", "south", "north", "west" },
     reverse = { "east", "south", "north", "north", "west", "east", "northwest", "east", "west", "north", "west", "east", "north", "south", "east", "south", "south", "east", "west", "north", "north", "north", "south", "east", "south", "down", "up", "north", "north", "south", "east", "south", "south", "south", "south", "west", "northwest", "north", "south", "east", "west", "southeast", "west", "east", "south", "north", "east", "north", "west", "east", "east", "west", "north", "west", "up", "up", "west", "east", "up", "down", "south", "north", "north", "south", "east", "west", "down", "east", "east", "west", "west", "west", "east", "south", "north", "north", "south", "down", "east", "east", "west", "north", "east", "north", "south", "down", "up", "west", "west", "east", "north", "north", "north", "east", "east", "west", "west", "west", "east", "south", "south", "east", "east", "east", "north", "south", "east", "west", "west", "north", "south", "west", "north", "up", "down", "east", "west", "south", "south", "north", "west", "up", "down", "down", "up" },
   },
-  ["长安城西"] = { -- 8/18 (44.4%) | 7 步
-    hub     = "changan",
-    anchor  = "/d/westway/west1",
-    entry   = { "west", "west", "west", "west", "west" },
-    patrol  = { "west", "west", "northwest", "west", "west", "southwest", "west" },
-    reverse = { "east", "northeast", "east", "east", "southeast", "east", "east" },
+  ["长安城西"] = { -- 14/14 常规房 + 隐藏山洞兜底 (100.0%) | 16 步（末尾落点 shizhan）
+    hub           = "changan",
+    anchor        = "/d/westway/west1",
+    entry         = { "west", "west", "west", "west", "west" },
+    cave_fallback = "westway_tielong",
+    patrol        = {
+      "west", "west", "northwest", "west", "west", "southwest", "west",
+      "northwest", "west", "northup", "southdown", "west", "west", "southup", "northdown", "east",
+    },
+    reverse       = {
+      "east", "northup", "southdown", "east", "southeast", "east",
+      "northeast", "east", "east", "southeast", "east", "east",
+    },
   },
   ["长安城东"] = { -- 43/43 (100.0%) | 66 步
     hub     = "changan",

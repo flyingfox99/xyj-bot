@@ -1,7 +1,7 @@
 -- ~/xyj-bot/tasks/mieyao.lua
 -- 袁天罡 / 李靖灭妖模块（复用 mp_routes + mieyao_routes 全覆盖路由，支持双轮复扫、WAIT_MANUAL 保活与起飞自愈）
 local Mieyao = {
-  state        = "IDLE", -- IDLE / TO_NPC / ASKING / TO_REGION / ENTER_DREAM / SEARCH / WAIT_MANUAL / FIGHT / WAIT_WAKEUP / RECOVER / WAIT_CD / CANCELING / AUTO_CANCELING
+  state        = "IDLE", -- IDLE / TO_NPC / ASKING / TO_REGION / ENTER_DREAM / SEARCH / WESTWAY_CAVE / WAIT_MANUAL / FIGHT / WAIT_WAKEUP / RECOVER / WAIT_CD / CANCELING / AUTO_CANCELING
   profile      = nil,    -- "ytg" or "lijing"
   loop_mode    = false,
   round_settled = false,
@@ -17,6 +17,10 @@ local Mieyao = {
   has_pillow         = false,
   dream_rent_tried   = false,
   dream_sleep_retries = 0,
+  cave_phase       = nil,
+  cave_break_count = 0,
+  cave_on_open     = nil,
+  cave_fallback_cb = nil,
   stats        = { killed = 0, canceled = 0 },
   cfg = {
     max_search_steps = 45,  -- 单区域自动搜图上限，超出暂停交由人工
@@ -30,8 +34,8 @@ local MP_ROUTE_ALIASES = {
   ["玉华县"] = "玉华府",
 }
 
--- 红楼一梦室内房 -> 1~2 步退至最近室外房（室外房可直接 fly sky / fly changan 出梦）
-local HONGLOU_TO_OUTDOORS = {
+-- 室内房 -> 1~3 步退至最近室外房（红楼一梦 + 长安城西隐藏山洞，室外房可直接 fly）
+local INDOOR_TO_OUTDOORS = {
   ["/d/ourhome/honglou/cglaem"]     = { "west" },
   ["/d/ourhome/honglou/dream"]      = { "east" },
   ["/d/ourhome/honglou/wow"]        = { "west", "south" },
@@ -47,6 +51,9 @@ local HONGLOU_TO_OUTDOORS = {
   ["/d/ourhome/honglou/mainwest"]   = { "east", "north" },
   ["/d/ourhome/honglou/fairyplace"] = { "down", "north" },
   ["/d/ourhome/honglou/cool"]       = { "up" },
+  ["/d/westway/lu1"]                = { "south" },
+  ["/d/westway/lu2"]                = { "south", "south" },
+  ["/d/westway/lu3"]                = { "south", "south", "south" },
 }
 
 local function resolve_route(region_name)
@@ -133,6 +140,10 @@ local function shutdown(reason)
   Mieyao.has_pillow  = false
   Mieyao.dream_rent_tried    = false
   Mieyao.dream_sleep_retries = 0
+  Mieyao.cave_phase          = nil
+  Mieyao.cave_break_count    = 0
+  Mieyao.cave_on_open        = nil
+  Mieyao.cave_fallback_cb    = nil
   if XYJ.fly      then XYJ.fly.cancel() end
   if XYJ.walker   then XYJ.walker.stop() end
   if XYJ.combat   and XYJ.combat.active then XYJ.combat.stop("灭妖模块退出") end
@@ -142,7 +153,7 @@ local function shutdown(reason)
 end
 
 -- 前向声明
-local goto_npc, ask_quest, goto_region, enter_dream, start_search, enter_wait_manual, engage_target, enter_recover
+local goto_npc, ask_quest, goto_region, enter_dream, start_search, enter_westway_cave, start_break_tielong, enter_wait_manual, engage_target, enter_recover
 local enter_recover_and_requeue, auto_cancel_and_reask, enter_wait_wakeup
 
 -- 起飞状态自愈重试（最多 2 次）：覆盖 low_sen / low_kee / low_mana / busy / 战斗中
@@ -224,10 +235,20 @@ goto_npc = function(after_fn)
     return
   end
 
-  -- 若当前位于红楼一梦室内房，先自动走 1~2 步到室外房再起飞出梦
-  local out_steps = HONGLOU_TO_OUTDOORS[cur_room]
+  -- 若当前位于长安城西铁笼内，先 break 开笼并退至石栈道（室外）再起飞
+  if cur_room == "/d/westway/tielong" then
+    XYJ.log("INFO", "[Mieyao] 处于长安城西铁笼内，先自动 break 开笼并退至石栈道再起飞...")
+    start_break_tielong(function()
+      if not is_active() then return end
+      XYJ.walker.walk({ "out", "south" }, function() do_fly_npc() end)
+    end)
+    return
+  end
+
+  -- 若当前位于红楼一梦或长安城西隐藏洞室内房，先自动走 1~3 步到室外房再起飞
+  local out_steps = INDOOR_TO_OUTDOORS[cur_room]
   if out_steps then
-    XYJ.log("INFO", string.format("[Mieyao] 处于红楼一梦室内 (%s)，先走 %d 步至室外再起飞出梦...", cur_room, #out_steps))
+    XYJ.log("INFO", string.format("[Mieyao] 处于室内房 (%s)，先走 %d 步至室外再起飞...", cur_room, #out_steps))
     XYJ.walker.walk(out_steps, function() do_fly_npc() end)
     return
   end
@@ -421,6 +442,62 @@ goto_region = function()
   proceed_fly()
 end
 
+start_break_tielong = function(on_open_cb)
+  if not is_active() then return end
+  Mieyao.cave_phase       = "BREAKING"
+  Mieyao.cave_break_count = 0
+  Mieyao.cave_on_open     = on_open_cb
+
+  local function tick_break()
+    if not is_active() or Mieyao.cave_phase ~= "BREAKING" or Mieyao.state == "FIGHT" then return end
+    Mieyao.cave_break_count = (Mieyao.cave_break_count or 0) + 1
+    if Mieyao.cave_break_count > 60 then
+      Mieyao.cave_phase   = nil
+      Mieyao.cave_on_open = nil
+      if Mieyao.state == "WESTWAY_CAVE" then
+        enter_wait_manual("铁笼连续 break 超过 60 次仍未打开")
+      else
+        XYJ.log("WARN", "[Mieyao] 铁笼连续 break 超过 60 次仍未打开，已暂停交还人工")
+        XYJ.runner.release("铁笼破拆超时")
+      end
+      return
+    end
+    local d = XYJ.status and XYJ.status.data or nil
+    if d and d.eff_kee and d.eff_kee > 0 and d.kee < d.eff_kee * 0.5 and (d.force or 0) >= 50 then
+      XYJ.sender.send("exert recover")
+      set_timer("cave_break_tick", 1.2, tick_break)
+      return
+    end
+    XYJ.sender.send("break")
+    set_timer("cave_break_tick", 0.6, tick_break)
+  end
+
+  XYJ.log("INFO", "[Mieyao] 开始循环破拆铁笼 (break，最多 60 次)...")
+  tick_break()
+end
+
+enter_westway_cave = function(on_fallback_pass2)
+  if not is_active() or not Mieyao.target then return end
+  clear_timers()
+  Mieyao.state            = "WESTWAY_CAVE"
+  Mieyao.cave_phase       = "WAIT_DROP"
+  Mieyao.cave_break_count = 0
+  Mieyao.cave_on_open     = nil
+  Mieyao.cave_fallback_cb = on_fallback_pass2
+
+  XYJ.log("INFO", "[Mieyao] 长安城西常规 14 房未遇目标，在石栈道等待 25 秒机关掉落铁笼（30 秒超时兜底）...")
+  set_timer("cave_drop_timeout", 30, function()
+    if is_active() and Mieyao.state == "WESTWAY_CAVE" and Mieyao.cave_phase == "WAIT_DROP" then
+      local fb = Mieyao.cave_fallback_cb
+      Mieyao.state            = "SEARCH"
+      Mieyao.cave_phase       = nil
+      Mieyao.cave_fallback_cb = nil
+      XYJ.log("WARN", "[Mieyao] 石栈道等待 30 秒未触发掉落（可能处于 300 秒冷却），转入常规第 2 轮折返复扫")
+      if fb then fb() else enter_wait_manual("石栈道未触发掉落") end
+    end
+  end)
+end
+
 start_search = function()
   if not is_active() or not Mieyao.target then return end
   clear_timers()
@@ -460,7 +537,11 @@ start_search = function()
       XYJ.walker.walk(route.patrol, function(ok1, r1)
         if not is_active() or Mieyao.state ~= "SEARCH" then return end
         if ok1 then
-          run_pass2()
+          if route.cave_fallback == "westway_tielong" then
+            enter_westway_cave(run_pass2)
+          else
+            run_pass2()
+          end
         else
           enter_wait_manual("第 1 轮巡逻中断: " .. tostring(r1))
         end
@@ -544,8 +625,11 @@ engage_target = function()
   XYJ.sender.clear()
   if XYJ.walker then XYJ.walker.stop() end
 
-  Mieyao.state = "FIGHT"
-  Mieyao.round_settled = false
+  Mieyao.cave_phase       = nil
+  Mieyao.cave_on_open     = nil
+  Mieyao.cave_fallback_cb = nil
+  Mieyao.state            = "FIGHT"
+  Mieyao.round_settled    = false
   local t = Mieyao.target
   XYJ.log("OK", string.format("[Mieyao] 锁定目标 %s(%s)！转交战斗引擎开杀", t.name, t.id))
 
@@ -933,10 +1017,53 @@ XYJ.reg_trigger(tempRegexTrigger("^你一觉醒来，只觉精力充沛。", fun
   end
 end))
 
--- 7. 房间物件栏实时侦测目标妖怪（自动搜图或 WAIT_MANUAL 人工寻怪均自动接管）
+-- 6e. 长安城西石栈道掉落铁笼与自动 break 搜洞闭环
+XYJ.reg_trigger(tempRegexTrigger("(?:从机关掉到了铁笼中|铁笼中\\s+-\\s+/d/westway/tielong)", function()
+  if not is_active() or Mieyao.state ~= "WESTWAY_CAVE" or Mieyao.cave_phase ~= "WAIT_DROP" then return end
+  clear_timers()
+  Mieyao.cave_phase = "DROPPED"
+  XYJ.log("OK", "[Mieyao] 已触发石栈道机关掉入铁笼，0.8 秒后检查目标并开始 break 开笼...")
+  set_timer("cave_post_drop", 0.8, function()
+    if not is_active() or Mieyao.state ~= "WESTWAY_CAVE" or Mieyao.cave_phase ~= "DROPPED" then return end
+    start_break_tielong(function()
+      if not is_active() or Mieyao.state ~= "WESTWAY_CAVE" then return end
+      Mieyao.cave_phase = "SEARCH_CAVE"
+      XYJ.log("OK", "[Mieyao] 铁笼已掰开，依次搜索隐藏山洞 lu1 -> lu2 -> lu3 并返回石栈道...")
+      XYJ.walker.walk({ "out", "north", "north", "south", "south", "south" }, function(okc, rc)
+        if not is_active() or Mieyao.state ~= "WESTWAY_CAVE" then return end
+        local fb = Mieyao.cave_fallback_cb
+        Mieyao.state            = "SEARCH"
+        Mieyao.cave_phase       = nil
+        Mieyao.cave_fallback_cb = nil
+        if okc then
+          XYJ.log("INFO", "[Mieyao] 隐藏山洞 lu1/lu2/lu3 搜索完毕未遇目标，转入常规第 2 轮折返复扫")
+          if fb then fb() else enter_wait_manual("隐藏山洞未遇目标") end
+        else
+          enter_wait_manual("隐藏山洞巡逻中断: " .. tostring(rc))
+        end
+      end)
+    end)
+  end)
+end))
+
+XYJ.reg_trigger(tempRegexTrigger("(?:铁栏杆的缝隙足够一个人钻出去了。|铁笼已经打开了，别费劲了。)", function()
+  if not is_active() or Mieyao.cave_phase ~= "BREAKING" then return end
+  if Mieyao.timers["cave_break_tick"] then
+    killTimer(Mieyao.timers["cave_break_tick"])
+    Mieyao.timers["cave_break_tick"] = nil
+  end
+  local cb = Mieyao.cave_on_open
+  Mieyao.cave_phase   = nil
+  Mieyao.cave_on_open = nil
+  if cb then
+    set_timer("cave_after_open", 0.4, cb)
+  end
+end))
+
+-- 7. 房间物件栏实时侦测目标妖怪（自动搜图、隐藏洞或 WAIT_MANUAL 人工寻怪均自动接管）
 XYJ.reg_trigger(tempRegexTrigger("^  .+\\(([A-Za-z0-9_ -]+)\\)", function()
   if not is_active() or not Mieyao.target then return end
-  if Mieyao.state ~= "SEARCH" and Mieyao.state ~= "TO_REGION" and Mieyao.state ~= "WAIT_MANUAL" then return end
+  if Mieyao.state ~= "SEARCH" and Mieyao.state ~= "TO_REGION" and Mieyao.state ~= "WESTWAY_CAVE" and Mieyao.state ~= "WAIT_MANUAL" then return end
   local seen_id = matches[2]:lower():gsub("^%s+", ""):gsub("%s+$", "")
   if seen_id == Mieyao.target.id then
     if Mieyao.state == "WAIT_MANUAL" then
