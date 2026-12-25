@@ -154,6 +154,9 @@ end
 XYJ.reg_alias(tempAlias("^#reload$", function() XYJ.reload() end))
 XYJ.reg_alias(tempAlias("^#stop$",   function() XYJ.stop_all("用户手动急停") end))
 XYJ.reg_alias(tempAlias("^#sync$", function()
+  if XYJ.combat and XYJ.combat.reset_missing_fabao then
+    XYJ.combat.reset_missing_fabao()
+  end
   XYJ.log("INFO", "正在同步角色档案 (score / skills / enable / hp)...")
   XYJ.sender.send_batch({ "score", "skills", "enable", "hp" })
 end))

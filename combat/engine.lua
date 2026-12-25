@@ -15,6 +15,9 @@ local Combat = {
   moved_after_flee = false,
   cd_until         = {},
   last_cmd         = nil,
+  last_cmd_at      = 0,
+  last_cmd_prev_cd = nil,
+  missing_fabao    = {},
   last_emergency_ts = 0,
   custom_moves     = {},
   cfg = {
@@ -73,6 +76,10 @@ local function save_combo()
   end
 end
 
+function Combat.reset_missing_fabao()
+  Combat.missing_fabao = {}
+end
+
 function Combat.set_combo(raw)
   local list = {}
   local normalized = raw:gsub("；", ","):gsub("，", ","):gsub(";", ","):gsub("|", ",")
@@ -80,7 +87,8 @@ function Combat.set_combo(raw)
     local cmd = item:gsub("^%s+", ""):gsub("%s+$", ""):lower()
     if cmd ~= "" then table.insert(list, cmd) end
   end
-  Combat.custom_moves = list
+  Combat.custom_moves  = list
+  Combat.missing_fabao = {}
   save_combo()
   if #list == 0 then
     XYJ.log("OK", "[Combat] 已切换为全自动选招模式")
@@ -140,10 +148,19 @@ local function finish(ok, reason)
   Combat.stop_on_stun     = false
   Combat.cb               = nil
   Combat.last_cmd         = nil
+  Combat.last_cmd_at      = 0
+  Combat.last_cmd_prev_cd = nil
   Combat.last_emergency_ts = 0
   Combat.flee_grace_until = 0
 
-  if was_follow then
+  local r = tostring(reason or "")
+  local target_gone = ok
+    or (r == "目标已逃遁离场")
+    or (r == "目标已超时逃遁消失")
+    or (r == "目标无效或无法攻击")
+    or (r == "目标已击杀")
+    or (r == "任务已结算")
+  if was_follow and not target_gone then
     XYJ.sender.send("follow none")
   end
 
@@ -161,15 +178,17 @@ local function pick_move()
   if #Combat.custom_moves > 0 then
     local candidates = {}
     for idx, cmd in ipairs(Combat.custom_moves) do
-      local is_cast = (cmd:sub(1, 5) == "cast ")
-      local cd_ok   = (Combat.cd_until[cmd] or 0) <= t
-      local cast_ok = (not is_cast) or (Combat.nocast_until <= t)
-      if cd_ok and cast_ok then
-        table.insert(candidates, {
-          cmd  = cmd,
-          role = is_self_cmd(cmd) and "buff" or "burst",
-          idx  = idx,
-        })
+      if not Combat.missing_fabao[cmd] then
+        local is_cast = (cmd:sub(1, 5) == "cast ")
+        local cd_ok   = (Combat.cd_until[cmd] or 0) <= t
+        local cast_ok = (not is_cast) or (Combat.nocast_until <= t)
+        if cd_ok and cast_ok then
+          table.insert(candidates, {
+            cmd  = cmd,
+            role = is_self_cmd(cmd) and "buff" or "burst",
+            idx  = idx,
+          })
+        end
       end
     end
     if #candidates == 0 then return nil end
@@ -191,7 +210,7 @@ local function pick_move()
 
   local candidates = {}
   for _, m in ipairs(list) do
-    if m.role ~= "escape" then
+    if m.role ~= "escape" and not Combat.missing_fabao[m.cmd] then
       local is_cast = (m.cmd:sub(1, 5) == "cast ")
       local cd_ok   = (Combat.cd_until[m.cmd] or 0) <= t
       local cast_ok = (not is_cast) or (Combat.nocast_until <= t)
@@ -240,7 +259,9 @@ local function combat_tick()
         if Combat.target and not is_self then
           cmd = cmd .. " on " .. Combat.target
         end
-        Combat.last_cmd = m.cmd
+        Combat.last_cmd         = m.cmd
+        Combat.last_cmd_at      = t
+        Combat.last_cmd_prev_cd = Combat.cd_until[m.cmd]
         local cd = m.cd or (m.cmd:sub(1, 5) == "cast " and Combat.cfg.default_cast_cd or Combat.cfg.default_pfm_cd)
         Combat.cd_until[m.cmd] = t + cd
         XYJ.sender.send(cmd)
@@ -272,6 +293,8 @@ function Combat.engage(target_id, opts, cb)
   Combat.flee_grace_until = 0
   Combat.moved_after_flee = false
   Combat.last_cmd         = nil
+  Combat.last_cmd_at      = 0
+  Combat.last_cmd_prev_cd = nil
   Combat.last_emergency_ts = 0
 
   local t_now = now()
@@ -323,8 +346,39 @@ XYJ.events.on("room:exits", function()
   end
 end)
 
-XYJ.reg_trigger(tempRegexTrigger("^\\( 你上一个动作还没有完成，不能(?:施用外功|念咒文|施用内功)。\\)$", function()
-  if Combat.active then Combat.busy_until = now() + 1.5 end
+XYJ.reg_trigger(tempRegexTrigger(
+  "(?:^\\( 你上一个动作还没有完成，不能(?:施用外功|念咒文|施用内功)。\\)$|^你上一个动作还没有完成，无暇分身祭法宝。$|^你现在正忙着呢)",
+function()
+  if not Combat.active then return end
+  local t = now()
+  -- 发招 1.5s 内遇 busy 被拒：回滚刚扣除的 CD，不跳招，1.2s 退避后第一时间补发
+  if Combat.last_cmd and (t - (Combat.last_cmd_at or 0)) <= 1.5 then
+    Combat.cd_until[Combat.last_cmd] = Combat.last_cmd_prev_cd
+    Combat.last_cmd         = nil
+    Combat.last_cmd_at      = 0
+    Combat.last_cmd_prev_cd = nil
+  end
+  Combat.busy_until = t + 1.2
+end))
+
+XYJ.reg_trigger(tempRegexTrigger("^你没有\\s*.+\\s*这样法宝。$", function()
+  if not Combat.active then return end
+  local target_cmd = Combat.last_cmd
+  if not target_cmd then
+    for _, c in ipairs(Combat.custom_moves) do
+      if c:sub(1, 3) == "ji " and not Combat.missing_fabao[c] then
+        target_cmd = c
+        break
+      end
+    end
+  end
+  if target_cmd then
+    Combat.missing_fabao[target_cmd] = true
+    Combat.last_cmd         = nil
+    Combat.last_cmd_at      = 0
+    Combat.last_cmd_prev_cd = nil
+    XYJ.log("WARN", string.format("[Combat] 未携带对应法宝，本会话已自动跳过 %s（补齐后可执行 #sync 或重设 #combo 恢复）", target_cmd))
+  end
 end))
 
 XYJ.reg_trigger(tempRegexTrigger("^你现在不能用魔法！$", function()
