@@ -43,7 +43,7 @@ return {
     patrol  = { "west", "east", "south", "west", "east", "north", "north", "north", "south", "west", "east", "northup", "north", "east", "west", "north", "south", "west", "east", "south", "southdown", "south", "east", "north", "south", "south", "southeast", "east", "north", "south", "west", "south", "southup", "enter", "out", "northdown", "west", "westup", "northdown", "northup", "northup", "northwest", "southeast", "eastdown", "enter" },
     reverse = { "out", "westup", "northwest", "southeast", "southdown", "southdown", "southup", "eastdown", "east", "southup", "enter", "out", "northdown", "north", "east", "north", "south", "west", "northwest", "north", "north", "south", "west", "north", "northup", "north", "west", "east", "north", "south", "east", "west", "south", "southdown", "west", "east", "north", "south", "south", "south", "west", "east", "north", "west", "east" },
   },
-  ["陈家庄"] = { -- 29/31 (93.5%) | 51 步 | 未覆盖(2): fenju, hedi
+  ["通天河"] = { -- 29/31 (93.5%) | 51 步 | 未覆盖(2): fenju, hedi
     hub     = "tongtian",
     anchor  = "/d/qujing/tongtian/hedong3",
     patrol  = { "west", "west", "west", "south", "south", "north", "north", "east", "east", "east", "north", "north", "south", "west", "west", "west", "north", "north", "south", "northwest", "southeast", "south", "east", "east", "east", "south", "south", "south", "south", "north", "north", "east", "northeast", "east", "east", "out", "south", "north", "southeast", "out", "north", "north", "out", "west", "out", "east", "northeast", "out", "northwest", "out", "southeast" },
@@ -67,7 +67,7 @@ return {
     patrol  = { "south", "north", "north", "north", "north", "west", "east", "south", "east", "northeast", "southwest", "east", "south", "north", "west", "west", "south", "south", "east", "south", "north", "east", "south", "north", "east", "east", "east", "northeast", "northeast", "southwest", "southwest", "southwest", "west", "southwest", "northeast", "east", "northeast", "eastup", "southeast", "eastup", "southup", "northdown", "east", "southeast", "eastdown", "east", "west", "westup", "northwest", "west", "north", "enter", "north", "west", "east", "east", "north" },
     reverse = { "south", "west", "west", "east", "south", "out", "south", "east", "southeast", "eastdown", "east", "west", "westup", "northwest", "west", "southup", "northdown", "westdown", "northwest", "westdown", "southwest", "west", "southwest", "northeast", "east", "northeast", "northeast", "northeast", "southwest", "southwest", "west", "west", "west", "south", "north", "west", "south", "north", "west", "north", "north", "east", "east", "south", "north", "west", "northeast", "southwest", "west", "north", "west", "east", "south", "south", "south", "south", "north" },
   },
-  ["玉华府"] = { -- 39/39 (100.0%) | 69 步 | 未覆盖(0): 全覆盖
+  ["玉华县"] = { -- 39/39 (100.0%) | 69 步 | 未覆盖(0): 全覆盖
     hub     = "yuhua",
     anchor  = "/d/qujing/yuhua/xiaojie7",
     patrol  = { "east", "south", "north", "east", "east", "west", "west", "west", "west", "south", "north", "west", "west", "east", "east", "east", "south", "west", "east", "south", "south", "southwest", "northeast", "north", "east", "east", "east", "west", "west", "west", "north", "north", "north", "north", "east", "west", "west", "east", "north", "west", "east", "north", "east", "west", "north", "east", "east", "west", "west", "west", "west", "east", "east", "north", "north", "north", "northwest", "northeast", "southwest", "southeast", "east", "east", "southeast", "northwest", "west", "west", "west", "west", "west" },

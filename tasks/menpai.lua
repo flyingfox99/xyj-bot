@@ -285,7 +285,7 @@ goto_region = function()
   if not t or not is_active() then return end
   clear_timers()
 
-  local mp_route = XYJ.mp_routes and XYJ.mp_routes[t.region] or nil
+  local mp_route = XYJ.mp_routes and (XYJ.mp_routes[t.region] or XYJ.mp_routes[({ ["陈家庄"] = "通天河", ["玉华府"] = "玉华县" })[t.region]]) or nil
   local reg = XYJ.regions and XYJ.regions.get(t.region) or nil
   local hub = (mp_route and mp_route.hub) or (reg and reg.hub) or nil
   if not hub then
@@ -361,7 +361,7 @@ start_search = function()
   Menpai.last_dir = nil
 
   local t = Menpai.target
-  local route = XYJ.mp_routes and XYJ.mp_routes[t.region] or nil
+  local route = XYJ.mp_routes and (XYJ.mp_routes[t.region] or XYJ.mp_routes[({ ["陈家庄"] = "通天河", ["玉华府"] = "玉华县" })[t.region]]) or nil
 
   -- 1. 优先走门派灭妖专属全覆盖路由表 mp_routes.lua（支持随机落点归位 + 双轮折返复扫）
   if route and route.patrol and #route.patrol > 0 then

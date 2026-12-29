@@ -282,6 +282,16 @@ return {
     },
     patrol = { "north", "south", "west", "south", "north", "west", "north", "east", "west", "south", "west", "south", "north", "east", "east", "east" }, -- 9 rooms, 16 steps
   },
+  ["qinglong"] = {
+    region = "青龙山",
+    anchor = "/d/qujing/qinglong/shanlu1",
+    anchor_short = "山路",
+    homing = {
+      ["/d/qujing/qinglong/shanjian"] = { "northwest", "westup", "westup", "northwest" }, -- 山涧（fly qinglong 实际落点）
+      ["/d/qujing/qinglong/shanlu1"] = {}, -- 山路
+    },
+    patrol = { "northup", "northeast", "northeast", "north", "northwest", "southeast", "south", "southwest", "southwest", "southdown", "southeast", "eastdown", "eastdown", "southeast", "southwest", "southeast", "southdown", "southeast" }, -- 14 rooms, 18 steps
+  },
   ["tianzhu"] = {
     region = "天竺国",
     anchor = "/d/qujing/tianzhu/jiedao14",

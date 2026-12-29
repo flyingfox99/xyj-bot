@@ -1,12 +1,18 @@
 -- ~/xyj-bot/ui/panel.lua
 -- Mudlet Geyser 右侧停靠信息面板（高对比度暗色主题 + 活动任务聚焦 + 12键快捷网格）
 local Panel = {
-  visible        = true,
-  width          = 360,
-  root           = nil,
-  widgets        = {},
-  timer          = nil,
-  baihua_rewards = { count = 0, last = "-" },
+  visible          = true,
+  active_tab       = "status", -- "status" | "map"
+  status_bg_hidden = false,
+  width            = 360,
+  root             = nil,
+  status_box       = nil,
+  status_bg        = nil,
+  map_box          = nil,
+  tab_btns         = {},
+  widgets          = {},
+  timer            = nil,
+  baihua_rewards   = { count = 0, last = "-" },
 }
 
 local FONT_UI = '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif'
@@ -67,6 +73,11 @@ local function cleanup_old()
     _G._XYJ_PANEL_ROOT = nil
   end
   Panel.root = nil
+  Panel.status_box = nil
+  Panel.status_bg = nil
+  Panel.status_bg_hidden = false
+  Panel.map_box = nil
+  Panel.tab_btns = {}
   Panel.widgets = {}
   Panel.timer = nil
 end
@@ -88,7 +99,7 @@ local function make_gauge(parent, name, y_px, fg_color, bg_color)
     x      = "12px",
     y      = y_px .. "px",
     width  = "-12px",
-    height = "28px",
+    height = "26px",
   }, parent)
   g.front:setStyleSheet(string.format(
     "background-color: %s; border-radius: 5px; border: 1px solid #334155;", fg_color))
@@ -180,32 +191,68 @@ function Panel.build()
     return w
   end
 
+  -- 0. 顶部双 Tab 切换栏 (y: 0..28, h: 28px，严禁向下方延伸遮挡原生 Mapper)
+  local tab_status = track(Geyser.Label:new({
+    name = pfx .. "tab_status", x = "0px", y = "0px", width = "50%", height = "28px",
+  }, root))
+  tab_status:echo(string.format(
+    "<center><span style='font-family:%s; font-size:13px; font-weight:700;'>[ 状态 ]</span></center>",
+    FONT_UI
+  ))
+  tab_status:setClickCallback(function() Panel.set_tab("status") end)
+
+  local tab_map = track(Geyser.Label:new({
+    name = pfx .. "tab_map", x = "50%", y = "0px", width = "50%", height = "28px",
+  }, root))
+  tab_map:echo(string.format(
+    "<center><span style='font-family:%s; font-size:13px; font-weight:700;'>[ 地图 ]</span></center>",
+    FONT_UI
+  ))
+  tab_map:setClickCallback(function() Panel.set_tab("map") end)
+
+  Panel.tab_btns = { status = tab_status, map = tab_map }
+
+  -- 状态页容器 (y: 28px..100%)：全高深蓝背景严格归属状态页，切到地图页时一并隐藏
+  local status_box = track(Geyser.Container:new({
+    name = pfx .. "status_box", x = 0, y = "28px", width = "100%", height = "100%-28px",
+  }, root))
+  Panel.status_box = status_box
+
   local bg = track(Geyser.Label:new({
     name = pfx .. "bg", x = 0, y = 0, width = "100%", height = "100%",
-  }, root))
+  }, status_box))
   bg:setStyleSheet("background-color: #0f172a; border-left: 2px solid #334155;")
+  Panel.status_bg = bg
+  Panel.status_bg_hidden = false
 
-  -- 1. 顶部角色档案栏 (y: 10..82, h: 72，留足 macOS 中文字体双行上下余量)
-  local header = track(make_card(root, pfx .. "hdr", 10, 72, "AlignVCenter | AlignLeft", "6px 10px"))
+  -- 地图页顶栏容器：仅占 y: 28..66 (h=38px)，下方 y=66..winH 严禁存在任何 Label 遮挡原生 createMapper
+  local map_box = track(Geyser.Container:new({
+    name = pfx .. "map_box", x = "0px", y = "28px", width = "100%", height = "38px",
+  }, root))
+  map_box:hide()
+  Panel.map_box = map_box
 
-  -- 2. 四维进度条 (y: 90..220, 4x28px + 6px 间距)
-  local g_kee   = track(make_gauge(root, pfx .. "kee",   90,  "#dc2626", "#3f1d1d"))
-  local g_sen   = track(make_gauge(root, pfx .. "sen",   124, "#0284c7", "#0c2a42"))
-  local g_force = track(make_gauge(root, pfx .. "force", 158, "#d97706", "#422006"))
-  local g_mana  = track(make_gauge(root, pfx .. "mana",  192, "#7c3aed", "#2e1065"))
+  -- 1. 顶部角色档案栏 (y: 8..76, h: 68)
+  local header = track(make_card(status_box, pfx .. "hdr", 8, 68, "AlignVCenter | AlignLeft", "6px 10px"))
 
-  -- 3. 食水与潜能状态条 (y: 228..266, h: 38)
-  local food_box = track(make_card(root, pfx .. "food", 228, 38, "AlignVCenter | AlignLeft", "5px 10px"))
+  -- 2. 四维进度条 (y: 82..204, 4x26px + 6px 间距)
+  local g_kee   = track(make_gauge(status_box, pfx .. "kee",   82,  "#dc2626", "#3f1d1d"))
+  local g_sen   = track(make_gauge(status_box, pfx .. "sen",   114, "#0284c7", "#0c2a42"))
+  local g_force = track(make_gauge(status_box, pfx .. "force", 146, "#d97706", "#422006"))
+  local g_mana  = track(make_gauge(status_box, pfx .. "mana",  178, "#7c3aed", "#2e1065"))
 
-  -- 4. 活动任务聚焦卡片 (y: 274..422, h: 148)
-  local task_box = track(make_card(root, pfx .. "task", 274, 148, "AlignTop | AlignLeft", "8px 11px"))
+  -- 3. 食水与潜能状态条 (y: 212..248, h: 36)
+  local food_box = track(make_card(status_box, pfx .. "food", 212, 36, "AlignVCenter | AlignLeft", "4px 10px"))
 
-  -- 5. 全模块累计战绩简栏 (y: 430..504, h: 74)
-  local stats_box = track(make_card(root, pfx .. "stats", 430, 74, "AlignVCenter | AlignLeft", "6px 10px"))
+  -- 4. 活动任务聚焦卡片 (y: 256..400, h: 144)
+  local task_box = track(make_card(status_box, pfx .. "task", 256, 144, "AlignTop | AlignLeft", "8px 11px"))
 
-  -- 6. 快捷操作按钮网格 (4 行 × 3 列 = 12 键, y: 514..668, 每键 108×34px, 间距 6px)
+  -- 5. 全模块累计战绩简栏 (y: 408..478, h: 70)
+  local stats_box = track(make_card(status_box, pfx .. "stats", 408, 70, "AlignVCenter | AlignLeft", "6px 10px"))
+
+  -- 6. 快捷操作按钮网格 (4 行 × 3 列 = 12 键, y: 486..640, 总高 668px 与原版一致防溢出)
   local col_x = { 12, 126, 240 }
-  local row_y = { 514, 554, 594, 634 }
+  local row_y = { 486, 526, 566, 606 }
   local btn_w = 108
 
   local buttons = {
@@ -253,7 +300,7 @@ function Panel.build()
 
   for _, cfg in ipairs(buttons) do
     local r, c, id, lbl, c_bg, c_hv, fn = cfg[1], cfg[2], cfg[3], cfg[4], cfg[5], cfg[6], cfg[7]
-    track(make_btn(root, pfx .. id, col_x[c], row_y[r], btn_w, lbl, c_bg, c_hv, fn))
+    track(make_btn(status_box, pfx .. id, col_x[c], row_y[r], btn_w, lbl, c_bg, c_hv, fn))
   end
 
   _G._XYJ_PANEL_WIDGETS = all_w
@@ -268,7 +315,68 @@ function Panel.build()
     stats_box = stats_box,
   }
   Panel.visible = true
+  Panel.active_tab = "status"
+  Panel.update_tab_styles()
   Panel.refresh()
+end
+
+function Panel.update_tab_styles()
+  local active_css = [[
+    QLabel {
+      background-color: #1e293b;
+      color: #38bdf8;
+      border-bottom: 2px solid #38bdf8;
+    }
+  ]]
+  local inactive_css = [[
+    QLabel {
+      background-color: #0f172a;
+      color: #94a3b8;
+      border-bottom: 1px solid #334155;
+    }
+    QLabel::hover {
+      background-color: #1e293b;
+      color: #e2e8f0;
+    }
+  ]]
+  if Panel.tab_btns.status then
+    Panel.tab_btns.status:setStyleSheet(Panel.active_tab == "status" and active_css or inactive_css)
+  end
+  if Panel.tab_btns.map then
+    Panel.tab_btns.map:setStyleSheet(Panel.active_tab == "map" and active_css or inactive_css)
+  end
+end
+
+function Panel.set_tab(tab_name)
+  if tab_name ~= "status" and tab_name ~= "map" then return end
+  if not Panel.root then Panel.build() end
+  if not Panel.visible then
+    Panel.visible = true
+    setBorderRight(Panel.width)
+    Panel.root:show()
+  end
+
+  Panel.active_tab = tab_name
+  Panel.update_tab_styles()
+
+  if tab_name == "map" then
+    if Panel.status_bg then Panel.status_bg:hide() end
+    if Panel.status_box then Panel.status_box:hide() end
+    Panel.status_bg_hidden = true
+    if Panel.map_box then Panel.map_box:show() end
+    if XYJ.mapper and XYJ.mapper.on_tab_show then
+      XYJ.mapper.on_tab_show(Panel.map_box)
+    end
+  else
+    if XYJ.mapper and XYJ.mapper.on_tab_hide then
+      XYJ.mapper.on_tab_hide()
+    end
+    if Panel.map_box then Panel.map_box:hide() end
+    if Panel.status_box then Panel.status_box:show() end
+    if Panel.status_bg then Panel.status_bg:show() end
+    Panel.status_bg_hidden = false
+    Panel.refresh()
+  end
 end
 
 local function build_task_html()
@@ -565,10 +673,13 @@ function Panel.set_visible(flag)
     Panel.visible = true
     setBorderRight(Panel.width)
     Panel.root:show()
-    Panel.refresh()
+    Panel.set_tab(Panel.active_tab or "status")
     XYJ.log("INFO", "[UI] 信息面板已显示")
   else
     Panel.visible = false
+    if XYJ.mapper and XYJ.mapper.on_tab_hide then
+      XYJ.mapper.on_tab_hide()
+    end
     if Panel.root then pcall(function() Panel.root:hide() end) end
     setBorderRight(0)
     XYJ.log("INFO", "[UI] 信息面板已隐藏")

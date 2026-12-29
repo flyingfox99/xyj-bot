@@ -1,0 +1,172 @@
+# XYJ2026 2D 地图全服静态入度=0 自动剪枝清单
+# 自动剪除: 163 间 | 显式 EXCLUDE_ROOMS: 2 间
+# 如需保留某间具有隐藏暗门/传送入口的房间，将其路径加入 build_map_data.py 的 KEEP_ROOMS 白名单后重编即可。
+
+=== 显式 EXCLUDE_ROOMS 排除 ===
+  [EXCLUDE] /d/city/hanyang
+  [EXCLUDE] /d/city/misc/ji_shi
+
+=== 全服静态入度=0 迭代自动剪除 ===
+  [R01] [12gong] /d/12gong/szchoose (第三宫双子座) | exits: left->/d/12gong/szchoose, right->/d/12gong/szchoose
+  [R01] [changan] /d/changan/bak (南海之滨) | exits: east->/d/changan/seashore1, north->/d/changan/broadway5
+  [R01] [changan] /d/changan/beach (东海海滩) | exits: east->/d/changan/beach, west->/d/changan/eastseashore
+  [R01] [changan] /d/changan/inwater (泾水) | exits: north->/d/changan/eside1
+  [R01] [changan] /d/changan/playerhomes/bed_croc (床上) | exits: out->/d/changan/playerhomes/h_croc
+  [R01] [changan] /d/changan/playerhomes/bed_mes (床上) | exits: out->/d/changan/playerhomes/h_mes
+  [R01] [changan] /d/changan/playerhomes/bed_none (床上) | exits: out->/d/changan/playerhomes/h_none
+  [R01] [changan] /d/changan/playerhomes/bed_nonn (床上) | exits: out->/d/changan/playerhomes/h_nonn
+  [R01] [changan] /d/changan/playerhomes/bed_pickle (床上) | exits: out->/d/changan/playerhomes/h_pickle
+  [R01] [changan] /d/changan/playerhomes/bed_test (床上) | exits: out->/d/changan/playerhomes/h_test
+  [R01] [changan] /d/changan/playerhomes/bed_tingting (床上) | exits: out->/d/changan/playerhomes/h_tingting
+  [R01] [changan] /d/changan/playerhomes/h_mon_bed (床上) | exits: out->/d/changan/playerhomes/h_mon
+  [R01] [changan] /d/changan/playerhomes/home (标准新房) | exits: out->/d/changan/phomes
+  [R01] [changan] /d/changan/playerhomes/stdbed (床上) | exits: out->/d/changan/playerhomes/stdhome
+  [R01] [changan] /d/changan/room10 (住宅区) | exits: east->/d/changan/wside5, west->/d/changan/office
+  [R01] [changan] /d/changan/southgate (南城门) | exits: south->/d/changan/nbridge
+  [R01] [changan] /d/changan/tmpbank (相氏钱庄临时办事处) | exits: south->/d/changan/eside1
+  [R01] [changan] /d/changan/tmppawn (三喜当铺临时办事处) | exits: south->/d/changan/eside2
+  [R02] [changan] /d/changan/playerhomes/h_croc (鳄鱼和黑瘦妹的家) | exits: out->/d/changan/phomes
+  [R02] [changan] /d/changan/playerhomes/h_mes (小草屋) | exits: out->/d/changan/phomes
+  [R02] [changan] /d/changan/playerhomes/h_none (呆头呆脑和魂断兰桥的家) | exits: out->/d/changan/phomes
+  [R02] [changan] /d/changan/playerhomes/h_nonn (标准新房) | exits: out->/d/changan/phomes
+  [R02] [changan] /d/changan/playerhomes/h_pickle (酱菜坛子) | exits: out->/d/changan/phomes
+  [R02] [changan] /d/changan/playerhomes/h_test (标准新房) | exits: out->/d/changan/phomes
+  [R02] [changan] /d/changan/playerhomes/h_tingting (标准新房) | exits: out->/d/changan/phomes
+  [R02] [changan] /d/changan/playerhomes/stdhome (标准新房) | exits: out->/d/changan/phomes
+  [R03] [changan] /d/changan/phomes (住宅区) | exits: south->/d/changan/wside5
+  [R01] [city] /d/city/bobing (好运博饼室) | exits: south->/d/city/kezhan
+  [R01] [city] /d/city/misc/advise (建议反馈中心) | exits: north->/d/city/kezhan
+  [R01] [city] /d/city/misc/idleroom (发呆室) | exits: south->/d/city/kezhan
+  [R01] [city] /d/city/piggy (拱猪房) | exits: south->/d/city/club3
+  [R01] [city] /d/city/shaizi-room ([骰子房]) | exits: east->/d/city/clubpoem
+  [R01] [city] /d/city/under (观礼台) | exits: south->/d/city/wuguan
+  [R01] [cloud] /d/cloud/cloud7 (云端) | exits: north->/d/dntg/sky/nantian
+  [R01] [death] /d/death/new-walk1 (幽司) | exits: east->/d/death/new-zhaopo, north->/d/death/new-walk2
+  [R01] [death] /d/death/test (超生贵道门) | exits: northwest->/d/death/pingyang
+  [R01] [dntg/donghai] /d/dntg/donghai/haidimigong (海底迷宫) | exits: north->/d/dntg/donghai/maze1
+  [R01] [dntg/donghai] /d/dntg/donghai/mazee (海底迷宫) | exits: west->/d/dntg/donghai/maze1
+  [R02] [dntg/donghai] /d/dntg/donghai/maze1 (海底迷宫) | exits: east->/d/dntg/donghai/maze2
+  [R03] [dntg/donghai] /d/dntg/donghai/maze2 (海底迷宫) | exits: north->/d/dntg/donghai/maze3
+  [R04] [dntg/donghai] /d/dntg/donghai/maze3 (海底迷宫) | exits: east->/d/dntg/donghai/maze4
+  [R05] [dntg/donghai] /d/dntg/donghai/maze4 (海底迷宫) | exits: south->/d/dntg/donghai/maze5
+  [R06] [dntg/donghai] /d/dntg/donghai/maze5 (海底迷宫) | exits: west->/d/dntg/donghai/maze6
+  [R07] [dntg/donghai] /d/dntg/donghai/maze6 (海底迷宫) | exits: south->/d/dntg/donghai/mazeend
+  [R08] [dntg/donghai] /d/dntg/donghai/mazeend (海藏) | exits: up->/d/changan/eastseashore
+  [R01] [dntg/hgs] /d/dntg/hgs/shichuang (石床) | exits: out->/d/dntg/hgs/shifang
+  [R01] [dntg/laojun] /d/dntg/laojun/laojunlu (丹房) | exits: east->/d/dntg/laojun/hall
+  [R01] [dntg/laojunlu] /d/dntg/laojunlu/laojunlu (丹房) | exits: out->/d/dntg/laojunlu/luwai
+  [R02] [dntg/laojunlu] /d/dntg/laojunlu/luwai (老君炉) | exits: out->/d/dntg/sky/nantian
+  [R01] [dntg/pantao] /d/dntg/pantao/tree1 (蟠桃树上) | exits: down->/d/dntg/pantao/pan1b
+  [R01] [dntg/pantao] /d/dntg/pantao/tree2 (蟠桃树上) | exits: down->/d/dntg/pantao/pan2b
+  [R01] [dntg/pantao] /d/dntg/pantao/tree3 (蟠桃树上) | exits: down->/d/dntg/pantao/pan3b
+  [R01] [dntg/yaochi] /d/dntg/yaochi/jiujiao (酒窖) | exits: up->/d/dntg/yaochi/donglang
+  [R01] [gao] /d/gao/bed_yashi (床上) | exits: out->/d/gao/yashi
+  [R01] [gao] /d/gao/shandong (山洞) | exits: west->/d/gao/shidong
+  [R01] [guzhanchang] /d/guzhanchang/mi3 (mi3) | exits: east->/d/guzhanchang/mi2
+  [R01] [guzhanchang] /d/guzhanchang/mi8 (迷阵中心) | exits: north->/d/guzhanchang/mi7
+  [R01] [guzhanchang] /d/guzhanchang/pomiao (破庙) | exits: down->/d/guzhanchang/road0
+  [R01] [jjf] /d/jjf/front_yard3 (练武场) | exits: east->/d/jjf/jjf_bingqi, north->/d/jjf/front_yard, south->/d/jjf/keting, west->/d/jjf/guest_bedroom
+  [R01] [jjf] /d/jjf/mishi (小屋) | exits: southeast->/d/jjf/front_yard2
+  [R01] [jjf] /d/jjf/mmm (小屋) | exits: southeast->/d/jjf/front_yard2
+  [R01] [kaifeng] /d/kaifeng/yy (禹王林) | exits: east->/d/kaifeng/yuwang6, west->/d/kaifeng/yuwang4
+  [R01] [kunlun] /d/kunlun/hundun (混沌中) | exits: east->/d/kunlun/hundun, north->/d/kunlun/hundun, south->/d/kunlun/hundun
+  [R01] [liandan] /d/liandan/danfang (炼丹室) | exits: up->/d/liandan/datang
+  [R01] [lingtai] /d/lingtai/uptree (大松树顶) | exits: down->/d/lingtai/uphill2
+  [R01] [migong] /d/migong/shanlu (山道) | exits: east->/d/changan/zhongnan
+  [R01] [moon] /d/moon/bed (牙玉软榻上) | exits: out->/d/moon/bedroom
+  [R01] [moon] /d/moon/bed_moon (床上) | exits: out->/d/moon/wroom
+  [R01] [moon] /d/moon/hudi (湖底) | exits: up->/d/moon/lotuspond
+  [R01] [nanhai] /d/nanhai/chucangshi (储藏室) | exits: north->/d/nanhai/zoulang2
+  [R01] [ourhome/bldg] /d/ourhome/bldg (住宅区) | exits: north->/d/ourhome/kedian3
+  [R01] [ourhome/honglou] /d/ourhome/honglou/dreamland/tandi (潭底) | exits: up->/d/ourhome/honglou/dreamland/shuitan
+  [R01] [ourhome/postoffice] /d/ourhome/postoffice (害虫电信局) | exits: kedian->/d/ourhome/kedian
+  [R01] [pansi] /d/pansi/bed (千年寒冰床) | exits: out->/d/pansi/shishi3
+  [R01] [penglai] /d/penglai/baiyun (白云洞) | exits: out->/d/penglai/undertree
+  [R01] [qujing/baigudong] /d/qujing/baigudong/kengdi1 (坑底) | exits: up->/d/qujing/baigudong/wangukeng
+  [R01] [qujing/baigudong] /d/qujing/baigudong/kengdi2 (坑底) | exits: up->/d/qujing/baigudong/wangukeng
+  [R01] [qujing/baotou] /d/qujing/baotou/midong1 (密洞) | exits: down->/d/qujing/baotou/houdong
+  [R01] [qujing/baotou] /d/qujing/baotou/midong2 (密洞) | exits: down->/d/qujing/baotou/houdong
+  [R01] [qujing/baotou] /d/qujing/baotou/midong3 (密洞) | exits: down->/d/qujing/baotou/houdong
+  [R01] [qujing/baotou] /d/qujing/baotou/midong4 (密洞) | exits: down->/d/qujing/baotou/houdong
+  [R01] [qujing/baotou] /d/qujing/baotou/midong5 (密洞) | exits: down->/d/qujing/baotou/houdong
+  [R01] [qujing/baoxiang] /d/qujing/baoxiang/shana (碗子山) | exits: east->/d/qujing/baoxiang/luochi2, southwest->/d/qujing/baoxiang/shan1
+  [R01] [qujing/baoxiang] /d/qujing/baoxiang/shanb (碗子山) | exits: east->/d/qujing/baoxiang/chaoxing, west->/d/qujing/baoxiang/luochi1
+  [R01] [qujing/baoxiang] /d/qujing/baoxiang/shanc (碗子山) | exits: west->/d/qujing/baoxiang/luochi2
+  [R01] [qujing/biqiu] /d/qujing/biqiu/dong (清华洞) | exits: out->/d/qujing/biqiu/zhuang
+  [R01] [qujing/chechi] /d/qujing/chechi/fenju (振远镖局) | exits: south->/d/qujing/chechi/jieshi2
+  [R01] [qujing/chechi] /d/qujing/chechi/miyuan1 (秘院) | exits: south->/d/qujing/chechi/cangjing
+  [R01] [qujing/chechi] /d/qujing/chechi/miyuan2 (秘院) | exits: south->/d/qujing/chechi/cangjing
+  [R01] [qujing/chechi] /d/qujing/chechi/miyuan3 (秘院) | exits: south->/d/qujing/chechi/cangjing
+  [R01] [qujing/chechi] /d/qujing/chechi/miyuan4 (秘院) | exits: south->/d/qujing/chechi/cangjing
+  [R01] [qujing/chechi] /d/qujing/chechi/miyuan5 (秘院) | exits: south->/d/qujing/chechi/cangjing
+  [R01] [qujing/chechi] /d/qujing/chechi/miyuan6 (秘院) | exits: south->/d/qujing/chechi/cangjing
+  [R01] [qujing/chechi] /d/qujing/chechi/miyuan7 (秘院) | exits: south->/d/qujing/chechi/cangjing
+  [R01] [qujing/chechi] /d/qujing/chechi/miyuan8 (秘院) | exits: south->/d/qujing/chechi/cangjing
+  [R01] [qujing/chechi] /d/qujing/chechi/miyuan9 (秘院) | exits: south->/d/qujing/chechi/cangjing
+  [R01] [qujing/firemount] /d/qujing/firemount/dongnei (洞内) | exits: out->/d/qujing/firemount/shimen
+  [R01] [qujing/firemount] /d/qujing/firemount/nofire (火焰山) | exits: eastdown->/d/qujing/firemount/shanbian, northwest->/d/qujing/firemount/shanwai
+  [R01] [qujing/heishui] /d/qujing/heishui/mishi (密室) | exits: out->/d/qujing/heishui/zhongtang
+  [R01] [qujing/huangfeng] /d/qujing/huangfeng/anshi (暗室) | exits: east->/d/qujing/huangfeng/dong6
+  [R01] [qujing/huangfeng] /d/qujing/huangfeng/guanwai (关外) | exits: east->/d/westway/jiayu, southwest->/d/qujing/huangfeng/shanlu1
+  [R01] [qujing/huangfeng] /d/qujing/huangfeng/linzhong (林中) | exits: north->/d/qujing/huangfeng/shanlu2
+  [R01] [qujing/huangfeng] /d/qujing/huangfeng/zhuzitop (定风柱上) | exits: down->/d/qujing/huangfeng/yuan
+  [R02] [qujing/huangfeng] /d/qujing/huangfeng/yuan (后园) | exits: south->/d/qujing/huangfeng/yuandoor
+  [R01] [qujing/maoying] /d/qujing/maoying/tuxue1 (兔穴) | exits: east->/d/qujing/maoying/andao1, southeast->/d/qujing/maoying/andao2
+  [R01] [qujing/maoying] /d/qujing/maoying/tuxue2 (兔穴) | exits: southwest->/d/qujing/maoying/andao3, west->/d/qujing/maoying/andao1
+  [R01] [qujing/maoying] /d/qujing/maoying/tuxue3 (兔穴) | exits: northeast->/d/qujing/maoying/andao3, northwest->/d/qujing/maoying/andao2
+  [R01] [qujing/nuerguo] /d/qujing/nuerguo/outlet (迷宫出口) | exits: westup->/d/qujing/nuerguo/shanpo
+  [R01] [qujing/pansi] /d/qujing/pansi/yuanwai1 (院外) | exits: south->/d/qujing/pansi/yuannei
+  [R01] [qujing/pansi] /d/qujing/pansi/yuanwai2 (院外) | exits: south->/d/qujing/pansi/yuannei
+  [R01] [qujing/qinglong] /d/qujing/qinglong/jian1 (山涧) | exits: up->/d/qujing/qinglong/shanjian
+  [R01] [qujing/qinglong] /d/qujing/qinglong/jian2 (山涧) | exits: up->/d/qujing/qinglong/shanjian
+  [R01] [qujing/sanda] /d/qujing/sanda/tree (树上) | exits: down->/d/qujing/sanda/shanding
+  [R01] [qujing/tongtian] /d/qujing/tongtian/fenju (振远镖局) | exits: north->/d/qujing/tongtian/chen2
+  [R01] [qujing/tongtian] /d/qujing/tongtian/hedi (河底) | exits: up->/d/qujing/tongtian/bing2
+  [R01] [qujing/wudidong] /d/qujing/wudidong/biyaoshi (避妖室) | exits: up->/d/qujing/wudidong/dragon-room
+  [R01] [qujing/wudidong] /d/qujing/wudidong/mishi (暗室) | exits: out->/d/qujing/wudidong/gongshi
+  [R01] [qujing/wudidong] /d/qujing/wudidong/monk (狱中) | exits: south->/d/qujing/wudidong/jail
+  [R01] [qujing/wudidong] /d/qujing/wudidong/temple-gate (华严寺) | exits: north->/d/qujing/wudidong/road1
+  [R01] [qujing/wuzhuang] /d/qujing/wuzhuang/anshi-more1 (亭底秘室) | exits: out->/d/qujing/wuzhuang/anshi
+  [R01] [qujing/wuzhuang] /d/qujing/wuzhuang/inpool (荷塘中) | exits: up->/d/qujing/wuzhuang/southpool
+  [R01] [qujing/xihai] /d/qujing/xihai/zhong (龙冢) | exits: out->/d/qujing/xihai/yandong
+  [R01] [sanxian] /d/sanxian/bingjiao (冰窖) | exits: out->/d/qujing/nuerguo/shanpo
+  [R01] [sanxian] /d/sanxian/huoku (火窟) | exits: out->/d/qujing/firemount/shanbian
+  [R01] [sanxian] /d/sanxian/xiaodao (小道) | exits: east->/d/sanxian/chapeng, out->/d/sanxian/fangbian
+  [R02] [sanxian] /d/sanxian/chapeng (茶棚) | exits: north->/d/kaifeng/chen1
+  [R01] [shendian] /d/shendian/huo/huomigong (熔岩洞) | exits: out->/d/shendian/huo/dongwai
+  [R01] [shendian] /d/shendian/jin/jinmigong (剑阵) | exits: out->/d/shendian/jin/zhenwai
+  [R01] [shendian] /d/shendian/mu/mumigong (森林) | exits: out->/d/shendian/mu/shulinwai
+  [R01] [shendian] /d/shendian/shui/shuimigong (水晶宫) | exits: out->/d/shendian/shui/gongwai
+  [R01] [shendian] /d/shendian/tu/tumigong (石林) | exits: out->/d/shendian/tu/linwai
+  [R02] [shendian] /d/shendian/huo/dongwai (熔岩洞外) | exits: out->/d/shendian/shendian
+  [R02] [shendian] /d/shendian/jin/zhenwai (剑阵外) | exits: out->/d/shendian/shendian
+  [R02] [shendian] /d/shendian/mu/shulinwai (树林外) | exits: out->/d/shendian/shendian
+  [R02] [shendian] /d/shendian/shui/gongwai (水晶宫外) | exits: out->/d/shendian/shendian
+  [R02] [shendian] /d/shendian/tu/linwai (石林外) | exits: out->/d/shendian/shendian
+  [R01] [wiz] /d/wiz/menpai (招贤馆) | exits: east->/d/wiz/entrance
+  [R01] [wuguan] /d/wuguan/pianting (偏厅) | exits: west->/d/wuguan/keting
+  [R01] [wuguan] /d/wuguan/shufang (书房) | exits: east->/d/wuguan/livingroom
+  [R01] [wuguan] /d/wuguan/xuetang (学堂) | exits: north->/d/wuguan/shibanlu2
+  [R01] [wuguan] /d/wuguan/zhangfang (帐房) | exits: north->/d/wuguan/shibanlu1
+  [R01] [xiuluo] /d/xiuluo/men (地狱之门) | exits: enter->/d/xiuluo/diyu1, out->/d/xiuluo/lu6
+  [R02] [xiuluo] /d/xiuluo/diyu1 (吊筋狱) | exits: down->/d/xiuluo/diyu2
+  [R03] [xiuluo] /d/xiuluo/diyu2 (幽枉狱) | exits: down->/d/xiuluo/diyu3
+  [R04] [xiuluo] /d/xiuluo/diyu3 (火坊狱) | exits: down->/d/xiuluo/diyu4
+  [R05] [xiuluo] /d/xiuluo/diyu4 (酆都狱) | exits: down->/d/xiuluo/diyu5
+  [R06] [xiuluo] /d/xiuluo/diyu5 (拔舌狱) | exits: down->/d/xiuluo/diyu6
+  [R07] [xiuluo] /d/xiuluo/diyu6 (剥皮狱) | exits: down->/d/xiuluo/diyu7
+  [R08] [xiuluo] /d/xiuluo/diyu7 (磨涯狱) | exits: down->/d/xiuluo/diyu8
+  [R09] [xiuluo] /d/xiuluo/diyu8 (锥捣狱) | exits: down->/d/xiuluo/diyu9
+  [R10] [xiuluo] /d/xiuluo/diyu9 (车崩狱) | exits: down->/d/xiuluo/diyu10
+  [R11] [xiuluo] /d/xiuluo/diyu10 (寒冰狱) | exits: down->/d/xiuluo/diyu11
+  [R12] [xiuluo] /d/xiuluo/diyu11 (脱壳狱) | exits: down->/d/xiuluo/diyu12
+  [R13] [xiuluo] /d/xiuluo/diyu12 (抽肠狱) | exits: down->/d/xiuluo/diyu13
+  [R14] [xiuluo] /d/xiuluo/diyu13 (油锅狱) | exits: down->/d/xiuluo/diyu14
+  [R15] [xiuluo] /d/xiuluo/diyu14 (黑暗狱) | exits: down->/d/xiuluo/diyu15
+  [R16] [xiuluo] /d/xiuluo/diyu15 (刀山狱) | exits: down->/d/xiuluo/diyu16
+  [R17] [xiuluo] /d/xiuluo/diyu16 (血池狱) | exits: down->/d/xiuluo/diyu17
+  [R18] [xiuluo] /d/xiuluo/diyu17 (阿鼻狱) | exits: down->/d/xiuluo/diyu18
+  [R01] [xueshan] /d/xueshan/girlbed (床上) | exits: out->/d/xueshan/girlroom
+  [R01] [xueshan] /d/xueshan/mishi (密室) | exits: out->/d/xueshan/eroad3
+  [R01] [xueshan] /d/xueshan/zhuwang (蜘蛛网内) | exits: out->/d/xueshan/no4-wn1
+  [R01] [zhuxian] /d/zhuxian/tj (天绝阵) | exits: east->/d/zhuxian/fenghou, north->/d/zhuxian/dilie

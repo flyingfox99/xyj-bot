@@ -4,7 +4,9 @@
 
 ## 0. Mac / Windows 跨平台部署与 Mudlet 加载指南
 
-- **环境要求**：Mudlet 中打开 `Settings -> General -> Server data encoding`，必须设为 **UTF-8**。
+- **环境要求**：
+  - Mudlet 中打开 `Settings -> General -> Server data encoding`，必须设为 **UTF-8**；
+  - 如需使用全服 2D 图形地图实时定位，请在 Mudlet 中打开 `Settings -> Connection -> Game protocols`，勾选 **Enable GMCP** 后保存并重连。
 - **路径要求**：Windows 端务必将 `xyj-bot` 放在**纯英文目录**（推荐 `D:/xyj-bot` 或 `C:/xyj-bot`），避免中文用户名/中文路径导致 Mudlet 内置 Lua 5.1 文件读取失败。
 - **Mudlet 入口脚本**（打开 Mudlet `Scripts`，新建 1 条 Script，填入以下任意一种即可；`init.lua` 会自动反推自身根目录，无需手动设置 `XYJ_ROOT`）：
 
@@ -42,7 +44,7 @@
 
 1. 登录游戏后，在室外安全区（推荐 `fly changan`）输入 `#sync`，同步当前角色的门派、技能、激发与气血数据（**每次换门派、重激发技能或重新登录后建议执行一次**）。
 2. 输入 `#stat` 查看 76 列角色档案，输入 `#moves` 查看当前装配下的可用招式；如需固定出招顺序，用 `#combo set 招式1,招式2` 自定义并自动保存。
-3. 右侧 Geyser 信息面板默认开启（随时用 `#panel` / `#panel on` / `#panel off` 或 `#ui` 切换），支持一键同步、恢复、急停与常用日常任务快捷启动。
+3. 右侧 360px 面板默认开启（随时用 `#panel` / `#ui [on|off]` 显隐），顶部提供 **`[ 状态 ]` / `[ 地图 ]`** 双 Tab 切换：`[ 状态 ]` 页含一键同步、恢复、急停与 12 键日常快捷入口；`[ 地图 ]` 页内置全服 96 区 2D 图形地图与 GMCP 实时定位（也可用 `#map` 一键切换）。
 4. 需要恢复状态时输入 `#rec`；任何时候想接管操作，直接输入 `#stop`。
 
 ## 2. 指令速查表
@@ -56,9 +58,10 @@
 | 基础 | `#stat` | 展示 76 列双栏对齐的角色状态卡片 |
 | 基础 | `#moves` | 结合门派限制、技能等级与激发槽位，列出当前可用法术/绝招（经典 9 大门派全覆盖） |
 | 基础 | `#task` | 查看当前独占运行的任务模块与已运行时长 |
-| 基础 | `#panel / #ui [on\|off]` | 显示、隐藏或切换右侧 Geyser 玩家状态与任务监控面板 |
+| 基础 | `#panel / #ui [on\|off]` | 显示、隐藏或切换右侧 360px 双 Tab 面板（顶部 `[ 状态 ]` / `[ 地图 ]` 切换） |
 | 恢复 | `#rec` / `#rec stop` | 自动执行疗伤、回血回神、打坐、冥思直到满状态 |
 | 导航 | `#fly <地名>` / `#back` | 安全腾云飞行与回长安复位 |
+| 导航 | `#map [on\|off\|build\|save\|reset\|center\|status\|help]` | 全服 96 区 2D 地图：切换 `[ 地图 ]` Tab、全服/单区重建、手工坐标保存/重置、居中与诊断（详见第 5 节） |
 | 导航 | `#walk <路径\|stop>` | 按逗号 `,` 分隔步进（支持自动开门、机关交互、守卫战力校验与清障） |
 | 导航 | `#patrol <区域名>` | 原地测试指定区域的纯区内 DFS 巡逻路径（已内置 38 区） |
 | 战斗 | `#fight [目标\|stop]` | 能力驱动半自动战斗辅助（自动 `follow`/追击逃跑/补刀/战中回血） |
@@ -106,12 +109,30 @@
 - **防发呆保活**：空闲超过 6 分钟自动发一次 `hp`，远离服务端 15 分钟发呆踢出线。
 - **判师与跨场冷却兼容**：按 `skills` + `enable` 动态判定招式可用性，并跨场保留 `cast sanqing` 等长冷却计时。
 
-## 5. 目录结构
+## 5. 全服 2D 图形地图与离线编译器
+
+- **前置要求**：在 Mudlet 打开 `Settings -> Connection -> Game protocols`，勾选 **Enable GMCP** 并重连服务器。
+- **右侧双 Tab 切换**：不占用左侧边界（`setBorderLeft(0)` 恒成立，主文本与命令输入栏保持左对齐），点击右侧面板顶部 `[ 状态 ]` / `[ 地图 ]` 或输入 `#map` / `#map on` / `#map off` 即可切换。
+- **游戏内常用指令**（输入 `#map help` 可随时查阅）：
+  - `#map build`：两阶段全服 96 区重建（2,948 房，自动打通跨区边并加载手工覆盖层）；
+  - `#map build <area_key>`：单区重建并自动重连相邻区域跨区边（如 `#map build city` / `chechi` / `tianzhu`）；
+  - `#map save [area_key]`：在画布上手动拖拽微调房间后执行，仅将坐标差异持久化写入 `data/map_overrides.lua`；
+  - `#map reset [area_key]`：清除指定区域（或全服）手工坐标覆盖，一键恢复默认编译布局；
+  - `#map center` / `#map status`：居中当前 GMCP 房间 / 查看当前 Tab、`path`、`roomID`、画布坐标与背景状态。
+- **双击寻路防冲突**：空闲时在画布双击目标房间自动持 `Runner` 锁（`mapwalk`）交由 `XYJ.walker` 步进（支持自动开门与清障）；若当前已有任务或 `#fight` 运行中，自动拦截并提示先 `#stop`。
+- **离线拓扑编译器（`tools/build_map_data.py`）**：
+  - 全服编译：`python3 ~/xyj-bot/tools/build_map_data.py --all`（不传参默认全服）；
+  - 单区/多区重编：`python3 ~/xyj-bot/tools/build_map_data.py --areas city,qujing_chechi`（不改动其他区域文件）；
+  - **自动剪枝与白名单**：编译前自动基于全服静态 `exits` 迭代剪除所有「入度 = 0」的只出不进孤儿房（剪除清单写入 `data/pruned_rooms.txt` 备查）；如需保留某间具隐藏暗门/传送入口的房间，将其路径加入 `build_map_data.py` 顶部的 `KEEP_ROOMS` 白名单后重编即可。
+
+## 6. 目录结构
 
 - `init.lua`：入口加载器、热重载资源托管、指令别名与全局急停
 - `HELP.md`：仓库离线使用手册（本文件）
 - `core/`：事件总线(`events`)、状态机(`fsm`)、单任务锁(`runner`)、发包队列(`sender`)、76 列帮助(`help`)、状态(`status`)、9 门派技能(`skills`)、战力评估(`threat`)、自动恢复(`recovery`)
 - `nav/`：腾云飞行(`fly`)、跨图归位(`fly_homing`)、步进与清障(`walker`)、38 区精准巡逻(`regions`)、机关与守卫档案(`obstacles`)、开封府物品库(`kf_db`)、319 首离线诗库(`poem_db`)
 - `combat/`：能力驱动与自定义连招战斗引擎(`engine`)
-- `tasks/`：百花谷(`baihua`)、袁天罡/李靖灭妖(`mieyao`)、经典 9 门派灭妖(`menpai`)、如来(`rulai`)、开封府(`kaifeng`)、薛仁贵逃犯(`xue`)、钟馗捉鬼(`zhongkui`)、神农炼丹(`liandan`)、刷金卖装与定点刷装(`farm`)、乐府对诗(`poetry`)、乐坊风控博彩(`duchang`)、打坐修炼(`train`)
-- `ui/`：Geyser 右侧停靠高对比度状态与任务监控面板(`panel`)
+- `tasks/`：百花谷(`baihua`)、袁天罡/李靖灭妖(`mieyao`)、经典 9 大门派灭妖(`menpai`)、如来(`rulai`)、开封府(`kaifeng`)、薛仁贵逃犯(`xue`)、钟馗捉鬼(`zhongkui`)、神农炼丹(`liandan`)、刷金卖装与定点刷装(`farm`)、乐府对诗(`poetry`)、乐坊风控博彩(`duchang`)、打坐修炼(`train`)
+- `ui/`：右侧 360px 双 Tab 面板（`panel.lua` 状态监控 + `mapper.lua` 全服 96 区 2D 地图与 GMCP 定位）
+- `tools/`：全服 2D 地图离线拓扑编译器（`build_map_data.py`）
+- `data/`：分区域地图数据（`areas/*.lua`）、区域总索引（`areas_index.lua`）、手工坐标覆盖层（`map_overrides.lua`）与入度=0 自动剪枝清单（`pruned_rooms.txt`）

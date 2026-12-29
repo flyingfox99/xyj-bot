@@ -368,7 +368,7 @@ XYJ.reg_trigger(tempRegexTrigger("^(.+)$", function()
   end)
 end))
 
--- 不可恢复移动失败：立刻停步并告警
+-- 不可恢复移动失败：立刻停步并告警（第 3 项为 true 时仅在 awaiting_move 期间触发，防止误判开门/手打命令）
 local hard_fails = {
   { "^你的负荷过重，动弹不得。", "负重超限" },
   { "^你现在不能移动！", "被定身" },
@@ -377,11 +377,16 @@ local hard_fails = {
   { "^无法移动。", "无法移动" },
   { "^你的座骑走动不了。", "坐骑受阻" },
   { "但没多会儿就被憋得半死", "缺少避水咒，无法潜入东海" },
+  { "^什么？$", "方向指令无效(什么？)", true },
+  { "^没有这个指令或动作。$", "方向指令无效", true },
 }
 
 for _, rule in ipairs(hard_fails) do
   XYJ.reg_trigger(tempRegexTrigger(rule[1], function()
-    if Walker.job then finish_job(false, rule[2]) end
+    local j = Walker.job
+    if not j then return end
+    if rule[3] and not j.awaiting_move then return end
+    finish_job(false, rule[2])
   end))
 end
 

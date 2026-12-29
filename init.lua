@@ -71,6 +71,7 @@ end
 
 function XYJ.cleanup()
   if XYJ.ui and XYJ.ui.destroy then pcall(XYJ.ui.destroy) end
+  if XYJ.mapper and XYJ.mapper.destroy then pcall(XYJ.mapper.destroy) end
   for _, id in ipairs(XYJ.handles.triggers) do killTrigger(id) end
   for _, id in ipairs(XYJ.handles.timers) do killTimer(id) end
   for _, id in ipairs(XYJ.handles.aliases) do killAlias(id) end
@@ -141,6 +142,7 @@ XYJ.farm       = XYJ.load("tasks/farm.lua")
 XYJ.poetry     = XYJ.load("tasks/poetry.lua")
 XYJ.duchang    = XYJ.load("tasks/duchang.lua")
 XYJ.ui         = XYJ.load("ui/panel.lua")
+XYJ.mapper     = XYJ.load("ui/mapper.lua")
 
 -- 全局急停：清空发包队列、停恢复、广播停机事件
 function XYJ.stop_all(reason)
@@ -189,6 +191,31 @@ XYJ.reg_alias(tempAlias("^#(?:ui|panel)(?:\\s+(\\S+))?$", function()
     XYJ.ui.set_visible(false)
   else
     XYJ.ui.toggle()
+  end
+end))
+
+-- 右侧面板 2D 地图 Tab：#map [on|off|build [区]|save [区]|reset [区]|center|status|help]
+XYJ.reg_alias(tempAlias("^#map(?:\\s+(\\S+)(?:\\s+(\\S+))?)?$", function()
+  local sub = matches[2] and matches[2]:lower() or ""
+  local arg = matches[3] and matches[3]:gsub("^%s+", ""):gsub("%s+$", "") or nil
+  if sub == "on" or sub == "show" then
+    XYJ.mapper.set_visible(true)
+  elseif sub == "off" or sub == "hide" then
+    XYJ.mapper.set_visible(false)
+  elseif sub == "build" or sub == "rebuild" then
+    XYJ.mapper.build(true, arg)
+  elseif sub == "save" then
+    XYJ.mapper.save_overrides(arg)
+  elseif sub == "reset" then
+    XYJ.mapper.reset_overrides(arg)
+  elseif sub == "center" or sub == "loc" then
+    XYJ.mapper.center()
+  elseif sub == "status" then
+    XYJ.mapper.status()
+  elseif sub == "help" or sub == "?" then
+    XYJ.mapper.help()
+  else
+    XYJ.mapper.toggle()
   end
 end))
 
@@ -437,12 +464,13 @@ XYJ.help.register("core",   "#sync",                      "同步角色门派、
 XYJ.help.register("core",   "#stat",                      "显示 76 列角色实时状态卡片", true)
 XYJ.help.register("core",   "#moves",                     "按当前门派+激发筛选可用法术与绝招", true)
 XYJ.help.register("core",   "#task",                      "查看当前独占运行的任务模块与耗时", true)
-XYJ.help.register("core",   "#panel / #ui [on|off]",      "显示、隐藏或切换右侧状态与任务监控面板", true)
+XYJ.help.register("core",   "#panel / #ui [on|off]",      "显示/隐藏右侧360px双Tab面板（顶栏切换[状态]/[地图]）", true)
 
 XYJ.help.register("assist", "#rec",                       "一键自动疗伤/回血/打坐/冥思至满状态", true)
 XYJ.help.register("assist", "#rec stop",                  "手动停止自动恢复", true)
 
 XYJ.help.register("nav",    "#fly <地名>",                "校验状态并腾云飞行到指定枢纽", true)
+XYJ.help.register("nav",    "#map [on|off|build|save|help]", "全服96区2D地图：切Tab/单区重建/微调保存/定位（#map help）", true)
 XYJ.help.register("nav",    "#back",                      "安全返回长安中心复位", true)
 XYJ.help.register("nav",    "#walk <路径|stop>",          "按逗号 , 分隔路径自动步进（支持开门/清障）", true)
 XYJ.help.register("nav",    "#patrol <区域名>",           "原地测试指定区域的巡逻与机关路径", true)

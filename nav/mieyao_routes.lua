@@ -2,11 +2,11 @@
 -- 自动生成自 Mudlib 袁天罡/李靖独有 29 个可达片区真实拓扑（全双向安全、避开 valid_leave 硬门禁）
 -- 注：13 个与门派灭妖重合的片区直接复用 nav/mp_routes.lua；荆棘岭保留 nav/regions.lua 的 @push_jingji 路线
 return {
-  ["长安城"] = { -- 53/55 (96.4%) | 125 步
+  ["长安城"] = { -- 52/55 (94.5%) | 123 步
     hub     = "changan",
     anchor  = "/d/city/center",
-    patrol  = { "down", "up", "up", "down", "east", "south", "north", "north", "east", "west", "up", "down", "south", "east", "north", "south", "east", "east", "west", "north", "south", "west", "west", "west", "north", "north", "west", "east", "east", "east", "west", "west", "south", "south", "south", "west", "east", "east", "down", "up", "north", "south", "west", "south", "east", "west", "west", "up", "north", "south", "south", "north", "west", "east", "east", "east", "west", "west", "up", "east", "west", "north", "south", "south", "north", "up", "down", "west", "east", "down", "down", "east", "south", "east", "west", "west", "east", "south", "west", "south", "north", "west", "east", "northwest", "east", "west", "north", "south", "southeast", "east", "north", "north", "north", "north", "west", "north", "south", "south", "down", "up", "north", "west", "north", "south", "south", "south", "east", "west", "north", "north", "west", "north", "south", "west", "east", "south", "east", "west", "southeast", "west", "east", "south", "south", "north", "west" },
-    reverse = { "east", "south", "north", "north", "west", "east", "northwest", "east", "west", "north", "west", "east", "north", "south", "east", "south", "south", "east", "west", "north", "north", "north", "south", "east", "south", "down", "up", "north", "north", "south", "east", "south", "south", "south", "south", "west", "northwest", "north", "south", "east", "west", "southeast", "west", "east", "south", "north", "east", "north", "west", "east", "east", "west", "north", "west", "up", "up", "west", "east", "up", "down", "south", "north", "north", "south", "east", "west", "down", "east", "east", "west", "west", "west", "east", "south", "north", "north", "south", "down", "east", "east", "west", "north", "east", "north", "south", "down", "up", "west", "west", "east", "north", "north", "north", "east", "east", "west", "west", "west", "east", "south", "south", "east", "east", "east", "north", "south", "east", "west", "west", "north", "south", "west", "north", "up", "down", "east", "west", "south", "south", "north", "west", "up", "down", "down", "up" },
+    patrol  = { "down", "up", "up", "down", "east", "south", "north", "north", "east", "west", "up", "down", "south", "east", "north", "south", "east", "east", "west", "north", "south", "west", "west", "west", "north", "north", "west", "east", "east", "east", "west", "west", "south", "south", "south", "west", "east", "east", "down", "up", "north", "south", "west", "south", "east", "west", "west", "up", "north", "south", "south", "north", "west", "east", "east", "west", "up", "east", "west", "north", "south", "south", "north", "up", "down", "west", "east", "down", "down", "east", "south", "east", "west", "west", "east", "south", "west", "south", "north", "west", "east", "northwest", "east", "west", "north", "south", "southeast", "east", "north", "north", "north", "north", "west", "north", "south", "south", "down", "up", "north", "west", "north", "south", "south", "south", "east", "west", "north", "north", "west", "north", "south", "west", "east", "south", "east", "west", "southeast", "west", "east", "south", "south", "north", "west" },
+    reverse = { "east", "south", "north", "north", "west", "east", "northwest", "east", "west", "north", "west", "east", "north", "south", "east", "south", "south", "east", "west", "north", "north", "north", "south", "east", "south", "down", "up", "north", "north", "south", "east", "south", "south", "south", "south", "west", "northwest", "north", "south", "east", "west", "southeast", "west", "east", "south", "north", "east", "north", "west", "east", "east", "west", "north", "west", "up", "up", "west", "east", "up", "down", "south", "north", "north", "south", "east", "west", "down", "east", "west", "west", "east", "south", "north", "north", "south", "down", "east", "east", "west", "north", "east", "north", "south", "down", "up", "west", "west", "east", "north", "north", "north", "east", "east", "west", "west", "west", "east", "south", "south", "east", "east", "east", "north", "south", "east", "west", "west", "north", "south", "west", "north", "up", "down", "east", "west", "south", "south", "north", "west", "up", "down", "down", "up" },
   },
   ["长安城西"] = { -- 14/14 常规房 + 隐藏山洞兜底 (100.0%) | 16 步（末尾落点 shizhan）
     hub           = "changan",
@@ -65,14 +65,14 @@ return {
   ["普陀山"] = { -- 18/24 (75.0%) | 30 步
     hub     = "putuo",
     anchor  = "/d/nanhai/gate",
-    patrol  = { "southdown", "southdown", "south", "south", "north", "north", "northup", "northup", "north", "east", "north", "north", "west", "west", "south", "north", "east", "north", "enter", "out", "west", "northdown", "north", "south", "southup", "east", "east", "northdown", "north", "northwest" },
-    reverse = { "southeast", "south", "southup", "west", "west", "northdown", "north", "south", "southup", "east", "enter", "out", "south", "west", "south", "north", "east", "east", "north", "north", "west", "south", "southdown", "southdown", "south", "south", "north", "north", "northup", "northup" },
+    patrol  = { "southdown", "southdown", "south", "south", "north", "north", "northup", "northup", "north", "east", "south", "north", "west", "west", "south", "north", "east", "north", "enter", "out", "west", "northdown", "north", "south", "southup", "east", "east", "northdown", "north", "northwest" },
+    reverse = { "southeast", "south", "southup", "west", "west", "northdown", "north", "south", "southup", "east", "enter", "out", "south", "west", "south", "north", "east", "east", "south", "north", "west", "south", "southdown", "southdown", "south", "south", "north", "north", "northup", "northup" },
   },
-  ["大雪山"] = { -- 10/53 (18.9%) | 11 步
+  ["大雪山"] = { -- 9/53 (17.0%) | 10 步
     hub     = "xueshan",
     anchor  = "/d/xueshan/binggu",
-    patrol  = { "northup", "northup", "northup", "north", "south", "west", "east", "east", "east", "east", "south" },
-    reverse = { "east", "west", "west", "west", "west", "east", "north", "south", "southdown", "southdown", "southdown" },
+    patrol  = { "northup", "northup", "northup", "north", "south", "west", "east", "east", "east", "east" },
+    reverse = { "west", "west", "west", "west", "east", "north", "south", "southdown", "southdown", "southdown" },
   },
   ["五庄观"] = { -- 40/54 (74.1%) | 65 步
     hub     = "wuzhuang",
@@ -96,8 +96,8 @@ return {
   ["毒敌山"] = { -- 16/21 (76.2%) | 19 步
     hub     = "dudi",
     anchor  = "/d/qujing/dudi/dudi2",
-    patrol  = { "northeast", "southwest", "southeast", "enter", "out", "southwest", "southwest", "southeast", "southdown", "southeast", "westdown", "southeast", "eastdown", "southwest", "west", "east", "southeast", "northeast", "east" },
-    reverse = { "west", "southwest", "northwest", "west", "east", "northeast", "westup", "northwest", "eastup", "northwest", "northup", "northwest", "northeast", "southeast", "enter", "out", "southwest", "northeast", "southwest" },
+    patrol  = { "northeast", "southwest", "southeast", "enter", "out", "northwest", "southwest", "southeast", "southdown", "southeast", "westdown", "southeast", "eastdown", "southwest", "west", "east", "southeast", "northeast", "east" },
+    reverse = { "west", "southwest", "northwest", "west", "east", "northeast", "westup", "northwest", "eastup", "northwest", "northup", "northwest", "northeast", "southeast", "enter", "out", "northwest", "northeast", "southwest" },
   },
   ["火焰山"] = { -- 26/31 (83.9%) | 34 步
     hub     = "firemount",
@@ -205,6 +205,28 @@ return {
       "east", "east", "west", "south", "east", "west", "south", "south", "enter", "out",
       "east", "west", "west", "east", "south", "east", "west", "south", "west", "east",
       "south", "east", "west", "north", "down",
+    },
+  },
+  ["阴曹地府"] = { -- 37/62 (59.7%) | 72 步（fly.c 无地府直飞枢纽，仅地府弟子可跳泾水桥入场；入阎罗宝殿 zhengtang 后可全双向巡逻）
+    hub     = nil,
+    anchor  = "/d/death/zhengtang",
+    patrol  = {
+      "north", "east", "west", "north", "east", "west", "north", "east", "west", "north", "east", "west",
+      "north", "north", "northup", "southdown", "south", "west", "east", "south", "west", "east",
+      "south", "west", "east", "south", "west", "east", "south", "west", "east", "south", "south", "south",
+      "east", "east", "east", "south", "south", "south", "southeast", "northwest", "north", "north", "north",
+      "west", "west", "north", "south", "south", "east", "west", "west", "east", "north", "west", "south",
+      "north", "west", "north", "south", "south", "east", "west", "west", "east", "north", "west", "east",
+      "east", "north", "north",
+    },
+    reverse = {
+      "south", "south", "west", "west", "east", "south", "west", "east", "east", "west", "north", "north",
+      "south", "east", "south", "north", "east", "south", "west", "east", "east", "west", "north", "north",
+      "south", "east", "east", "south", "south", "south", "southeast", "northwest", "north", "north", "north",
+      "west", "west", "west", "north", "north", "north", "west", "east", "north", "west", "east", "north",
+      "west", "east", "north", "west", "east", "north", "west", "east", "north", "northup", "southdown",
+      "south", "south", "east", "west", "south", "east", "west", "south", "east", "west", "south", "east",
+      "west", "south",
     },
   },
 }

@@ -539,7 +539,7 @@ function Kaifeng.start(mode)
     return
   end
   if not XYJ.kf_db then
-    XYJ.log("WARN", "[KF] 未加载 ~/xyj-bot/nav/kf_db.lua！请先执行 cp /tmp/kf_db.lua ~/xyj-bot/nav/kf_db.lua 并 #reload")
+    XYJ.log("WARN", "[KF] 未加载 nav/kf_db.lua！请确认 xyj-bot/nav/kf_db.lua 文件存在后执行 #reload")
     return
   end
   init_db_index()

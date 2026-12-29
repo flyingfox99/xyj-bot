@@ -70,7 +70,7 @@ Regions.data = {
   },
   ["金兜山"] = {
     hub = "jindou", entry = {},
-    patrol = { "south", "southeast", "southeast", "south", "northeast", "eastdown", "northeast", "east", "west", "southwest", "westup", "southwest", "north", "northwest", "southwest", "south", "southwest", "southwest", "north", "south", "northeast", "northeast", "north", "northeast", "northwest", "north", "southwest", "west", "southwest", "southdown", "westdown", "eastup", "northup", "northeast", "east", "northeast" },
+    patrol = { "northwest", "northwest", "north", "southwest", "west", "southwest", "southdown", "westdown", "eastup", "northup", "northeast", "east", "northeast", "south", "southeast", "southwest", "south", "southwest", "southwest", "north", "south", "northeast", "northeast", "north", "northeast", "southeast", "south", "northeast", "eastdown", "northeast", "east", "west", "southwest", "westup", "southwest", "north" },
   },
   ["女儿国"] = {
     hub = "nuerguo", entry = {},
@@ -80,7 +80,7 @@ Regions.data = {
   -- ==================== 第三批：21 个取经与高频区域 ====================
   ["毒敌山"] = {
     hub = "dudi", entry = {},
-    patrol = { "northeast", "southwest", "southeast", "enter", "out", "southwest", "southwest", "southeast", "southdown", "southeast", "westdown", "southeast", "eastdown", "southwest", "southeast", "northeast", "east", "west", "southwest", "northwest", "west", "east", "northeast", "westup", "northwest", "eastup", "northwest", "northup", "northwest", "northeast" },
+    patrol = { "northeast", "southwest", "southeast", "enter", "out", "northwest", "southwest", "southeast", "southdown", "southeast", "westdown", "southeast", "eastdown", "southwest", "southeast", "northeast", "east", "west", "southwest", "northwest", "west", "east", "northeast", "westup", "northwest", "eastup", "northwest", "northup", "northwest", "northeast" },
   },
   ["火焰山"] = {
     hub = "firemount", entry = {},
@@ -153,11 +153,11 @@ Regions.data = {
   },
   ["豹头山"] = {
     hub = "baotou", entry = {},
-    patrol = { "southdown", "southdown", "southeast", "southeast", "southeast", "southdown", "northup", "northwest", "northwest", "northwest", "westup", "westup", "northwest", "southeast", "eastdown", "eastdown", "northup", "northup" },
+    patrol = { "northup", "northup", "southdown", "southdown", "southeast", "southeast", "southeast", "southdown", "northup", "northwest", "northwest", "northwest", "westup", "westup", "northwest", "southeast", "eastdown", "eastdown" },
   },
   ["竹节山"] = {
     hub = "zhujie", entry = {},
-    patrol = { "southeast", "northeast", "northup", "northeast", "northwest", "west", "west", "west", "southwest", "southwest", "southeast", "east", "northeast", "east", "northeast", "southwest", "west", "northwest", "west", "southwest", "west", "northwest", "west", "southwest", "northeast", "east", "southeast", "east", "northeast", "east", "southeast", "southwest", "west", "southdown", "southwest", "southeast", "southdown", "southwest", "northeast", "northup", "northwest", "northeast", "northup", "northwest", "northeast", "northeast", "east", "east", "east", "southeast", "southwest", "southdown", "southwest", "northwest" },
+    patrol = { "northup", "east", "east", "southeast", "northeast", "northup", "northeast", "northwest", "west", "west", "west", "southwest", "southwest", "northeast", "northeast", "east", "east", "east", "southeast", "southwest", "southdown", "southwest", "northwest", "west", "northeast", "east", "northeast", "southwest", "west", "northwest", "west", "southwest", "west", "northwest", "west", "southwest", "northeast", "east", "southeast", "east", "northeast", "east", "southeast", "southwest", "west", "southdown", "southwest", "southeast", "southdown", "southwest", "northeast", "northup", "northwest", "northeast" },
   },
   ["金平府"] = {
     hub = "jinping", entry = {},
